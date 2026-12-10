@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     retry_limit: int = 3
     request_timeout: float = 60.0
 
+    # Generic webhook adapter (S3.8): empty secret = disabled.
+    generic_adapter_secret: str = ""
+    generic_outbound_url: str = ""
+
     queue_timeout: float = 8.0
     stop_word: str = "/stop"
     sentence_delimiters: str = "$"

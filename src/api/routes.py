@@ -82,4 +82,11 @@ def build_control_router(state: Any) -> APIRouter:
         state.sessions.interject(str(payload.get("session_key", "")), str(payload.get("text", "")))
         return {"interjected": True}
 
+    # --- generic protocol adapter (M01/S3.8) --------------------------------
+    @router.post("/api/adapter/generic")
+    async def generic_webhook(request: Request) -> dict[str, Any]:
+        token = request.headers.get("X-Adapter-Token", "")
+        payload = await request.json()
+        return await state.generic_adapter.handle_webhook(token, payload)
+
     return router

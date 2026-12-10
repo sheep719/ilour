@@ -48,9 +48,21 @@
 
 > Phase 2 验收记录（2026-12-10）：`pytest` 102 passed；合规扫描 + attribution + compileall 通过。人格/世界书/记忆已接入编排器 `context_provider`，`tests/test_context_assembly.py` 验证其进入 LLM system prompt。开源复用：引入 VADER（MIT）的 `normalize` 函数一处，已登记 `THIRD_PARTY.md` 并保存许可证原文，占比 <30%。
 
-## Phase 3 工具与主动能力 [未开始]
+## Phase 3 工具与主动能力 [完成]
 
-S3.1 意图识别 → S3.2 提醒持久化 → S3.3 调度 → S3.4 主动消息 → S3.5 联网搜索 → S3.6 群聊 → S3.7 RBAC → S3.8 通用协议适配器 → S3.9 阶段验收
+| 步骤 | 任务 | 完成标志 |
+|---|---|---|
+| S3.1 | M07 意图识别 | [完成] `src/intent/recognizer.py`，规则快路径 + LLM few-shot，五类意图 |
+| S3.2 | M11 提醒持久化 | [完成] `reminders` 表 + `src/reminder/store.py`，重启恢复测试通过 |
+| S3.3 | M16 调度 | [完成] `src/reminder/scheduler.py`，APScheduler + 重启恢复 + 安静时段延迟 |
+| S3.4 | M11 主动消息 | [完成] `src/proactive/daily.py`，随机间隔 + 共用通道 + 可关闭 |
+| S3.5 | M12 联网搜索 | [完成] `src/tools/search.py`，可插拔后端 + 引用注入 + 注入防护 |
+| S3.6 | M03 群聊 | [完成] `src/group/coordinator.py`，@ 触发 + 发言顺序 + 插话打断 + 记忆隔离 |
+| S3.7 | M13 RBAC | [完成] `src/security/rbac.py`，三角色 + 权限表 + 装饰器 |
+| S3.8 | M01 通用协议适配器 | [完成] `src/adapters/generic.py`，Webhook 收发 + 密钥鉴权，无腾讯系代码 |
+| S3.9 | 阶段验收 | [完成] `tests/test_phase3_integration.py`，166 项测试全过 |
+
+> Phase 3 验收记录（2026-12-10）：`pytest` 166 passed；合规扫描 + attribution + compileall 通过。新增运行依赖 `apscheduler`（MIT）；`ddgs`（MIT）为可选依赖，缺省优雅降级。
 
 ## Phase 4 多模态 [未开始]
 

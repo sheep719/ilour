@@ -103,6 +103,20 @@ CREATE TABLE IF NOT EXISTS memory_facts (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_facts_scope ON memory_facts(tenant_id, user_id, persona_id);
+CREATE TABLE IF NOT EXISTS reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL,
+    user_id TEXT NOT NULL DEFAULT '',
+    session_key TEXT NOT NULL,
+    message TEXT NOT NULL,
+    fire_at REAL NOT NULL,
+    recurrence TEXT NOT NULL DEFAULT 'once',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at REAL NOT NULL,
+    fired_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_reminders_pending
+    ON reminders(status, fire_at);
 CREATE TABLE IF NOT EXISTS app_config (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL,
@@ -374,6 +388,83 @@ class SQLiteRepository:
     def remove_fact(self, fact_id: int) -> None:
         with self._cursor() as cur:
             cur.execute("DELETE FROM memory_facts WHERE id = ?", (fact_id,))
+
+    # --- reminders (M11) ----------------------------------------------------
+    def add_reminder(
+        self,
+        tenant_id: str,
+        user_id: str,
+        session_key: str,
+        message: str,
+        fire_at: float,
+        recurrence: str = "once",
+        created_at: float | None = None,
+    ) -> int:
+        with self._cursor() as cur:
+            cur.execute(
+                "INSERT INTO reminders (tenant_id, user_id, session_key, message,"
+                " fire_at, recurrence, status, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
+                (tenant_id, user_id, session_key, message, fire_at, recurrence,
+                 created_at if created_at is not None else time.time()),
+            )
+            return int(cur.lastrowid)
+
+    def list_reminders(
+        self,
+        tenant_id: str | None = None,
+        user_id: str | None = None,
+        session_key: str | None = None,
+        status: str | None = "pending",
+        due_before: float | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if tenant_id is not None:
+            clauses.append("tenant_id = ?")
+            params.append(tenant_id)
+        if user_id is not None:
+            clauses.append("user_id = ?")
+            params.append(user_id)
+        if session_key is not None:
+            clauses.append("session_key = ?")
+            params.append(session_key)
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if due_before is not None:
+            clauses.append("fire_at <= ?")
+            params.append(due_before)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._cursor() as cur:
+            rows = cur.execute(
+                f"SELECT * FROM reminders{where} ORDER BY fire_at ASC", params
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def mark_reminder_fired(self, reminder_id: int, fired_at: float | None = None) -> None:
+        with self._cursor() as cur:
+            cur.execute(
+                "UPDATE reminders SET status = 'fired', fired_at = ? WHERE id = ?",
+                (fired_at if fired_at is not None else time.time(), reminder_id),
+            )
+
+    def cancel_reminder(self, reminder_id: int) -> bool:
+        with self._cursor() as cur:
+            cur.execute(
+                "UPDATE reminders SET status = 'canceled' WHERE id = ? AND status = 'pending'",
+                (reminder_id,),
+            )
+            return cur.rowcount > 0
+
+    def next_recurrence_fire(self, reminder_id: int, next_fire_at: float) -> None:
+        """Re-arm a recurring reminder: back to pending with the next fire time."""
+        with self._cursor() as cur:
+            cur.execute(
+                "UPDATE reminders SET status = 'pending', fire_at = ?, fired_at = NULL"
+                " WHERE id = ?",
+                (next_fire_at, reminder_id),
+            )
 
     # --- config / audit ---------------------------------------------------
     def put_config(self, key: str, value: Any) -> None:

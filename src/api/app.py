@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.adapters.web import WebAdapter, build_chat_router
+from src.adapters.generic import GenericProtocolAdapter
 from src.config import Settings, get_settings
 from src.core.session import SessionManager
 from src.llm.gateway import LLMGateway
@@ -46,6 +47,19 @@ class AppState:
             turn_handler, settings=self.settings, repository=self.repo
         )
         self.sessions.add_sender(self.web_adapter.send)
+
+        # Generic webhook adapter (S3.8): enabled when a secret is configured.
+        self.generic_adapter = GenericProtocolAdapter(
+            self.settings.generic_adapter_secret,
+            outbound_url=self.settings.generic_outbound_url,
+        )
+
+        async def on_generic_message(message) -> None:
+            key = f"default::generic::{message.chat_id}"
+            self.sessions.submit(key, message.text)
+
+        self.generic_adapter.on_message(on_generic_message)
+        self.sessions.add_sender(self.generic_adapter.send)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
