@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -43,6 +43,29 @@ class Settings(BaseSettings):
     # Web search (S3.5): proxy for DuckDuckGo backend; empty = use env vars.
     search_proxy: str = ""
 
+    # Media services (Phase 4): OpenAI-compatible endpoints.
+    # An empty base URL disables that service; keys fall back to llm_api_key.
+    asr_base: str = ""
+    asr_model: str = "FunAudioLLM/SenseVoiceSmall"
+    asr_key: str = ""
+
+    tts_base: str = ""
+    tts_model: str = "FunAudioLLM/CosyVoice2-0.5B"
+    tts_voice: str = ""
+    tts_key: str = ""
+
+    vision_base: str = ""
+    vision_model: str = "qwen-vl-max"
+    vision_key: str = ""
+
+    imagegen_base: str = ""
+    imagegen_model: str = ""
+    imagegen_key: str = ""
+
+    media_dir: str = "./data/media"
+    media_retention_hours: int = 72
+    media_max_bytes: int = 20971520  # 20 MB
+
     queue_timeout: float = 8.0
     stop_word: str = "/stop"
     sentence_delimiters: str = "$"
@@ -67,8 +90,14 @@ class Settings(BaseSettings):
 
     def public_dict(self) -> dict[str, Any]:
         data = self.model_dump()
-        data["llm_api_key"] = "********" if data.get("llm_api_key") else ""
+        for secret_field in ("llm_api_key", "asr_key", "tts_key",
+                             "vision_key", "imagegen_key"):
+            data[secret_field] = "********" if data.get(secret_field) else ""
         return data
+
+    SECRET_FIELDS: ClassVar[frozenset[str]] = frozenset({
+        "llm_api_key", "asr_key", "tts_key", "vision_key", "imagegen_key",
+    })
 
     def apply_overlay(self) -> "Settings":
         path = self.overlay_path
@@ -80,7 +109,8 @@ class Settings(BaseSettings):
             return self
         if isinstance(payload, dict):
             allowed = type(self).model_fields.keys()
-            updates = {k: v for k, v in payload.items() if k in allowed and k != "llm_api_key"}
+            updates = {k: v for k, v in payload.items()
+                       if k in allowed and k not in self.SECRET_FIELDS}
             if updates:
                 return self.model_copy(update=updates)
         return self
@@ -94,7 +124,7 @@ class Settings(BaseSettings):
                 current = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 current = {}
-        allowed = set(type(self).model_fields.keys()) - {"llm_api_key"}
+        allowed = set(type(self).model_fields.keys()) - set(self.SECRET_FIELDS)
         current.update({k: v for k, v in updates.items() if k in allowed})
         path.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
 

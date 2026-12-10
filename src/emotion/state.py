@@ -37,7 +37,8 @@ def vader_normalize(score: float, alpha: float = 15.0) -> float:
 # Self-authored lexicon: small, high-frequency Chinese emotion words.
 EMOTION_LEXICON: dict[str, list[str]] = {
     "joy": ["开心", "高兴", "快乐", "高兴", "愉快", "兴奋", "喜欢", "太好了", "哈哈", "笑"],
-    "sad": ["难过", "伤心", "失落", "委屈", "哭", "想念", "孤单", "孤独", "难受"],
+    "sad": ["难过", "伤心", "失落", "委屈", "哭", "想念", "孤单", "孤独", "难受",
+            "低落", "沮丧", "郁闷", "疲惫", "崩溃", "绝望", "emo"],
     "anger": ["生气", "愤怒", "讨厌", "烦", "可恶", "气死", "不满"],
     "fear": ["害怕", "担心", "焦虑", "紧张", "恐惧", "不安"],
     "surprise": ["惊讶", "震惊", "居然", "没想到", " wow ", "惊喜"],

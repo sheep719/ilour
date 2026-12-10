@@ -19,6 +19,15 @@ from src.storage.repository import SQLiteRepository
 from src.memory.l3 import SemanticMemory
 from src.memory.l4 import LLMSummarizer, SummaryMemory
 from src.tools.search import DDGSBackend, NullBackend, SearchTool
+from src.emotion.state import StoredEmotionTracker
+from src.media import (
+    ASRService,
+    ImageGenService,
+    MediaStore,
+    TTSService,
+    VisionService,
+    VoicePipeline,
+)
 from src.context import ContextAssembler
 from src.api.routes import build_control_router
 
@@ -55,6 +64,18 @@ class AppState:
             turn_handler, settings=self.settings, repository=self.repo
         )
         self.sessions.add_sender(self.web_adapter.send)
+
+        # Media services (Phase 4): cloud API clients + storage.
+        self.asr = ASRService(self.settings)
+        self.tts = TTSService(self.settings)
+        self.vision = VisionService(self.settings)
+        self.imagegen = ImageGenService(self.settings)
+        self.voice = VoicePipeline(self.asr, StoredEmotionTracker(self.repo))
+        self.media_store = MediaStore(
+            self.settings.media_dir,
+            max_bytes=self.settings.media_max_bytes,
+            retention_hours=self.settings.media_retention_hours,
+        )
 
         # Generic webhook adapter (S3.8): enabled when a secret is configured.
         self.generic_adapter = GenericProtocolAdapter(

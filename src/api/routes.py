@@ -89,4 +89,69 @@ def build_control_router(state: Any) -> APIRouter:
         payload = await request.json()
         return await state.generic_adapter.handle_webhook(token, payload)
 
+    # --- media endpoints (Phase 4) -------------------------------------------
+    @router.post("/api/media/voice")
+    async def media_voice(payload: dict[str, Any]) -> dict[str, Any]:
+        """Voice message -> transcript + emotion + tone hint."""
+        import base64 as b64
+
+        audio = b64.b64decode(payload.get("audio_b64", ""))
+        outcome = await state.voice.process(
+            audio,
+            tenant_id=str(payload.get("tenant_id", "default")),
+            user_id=str(payload.get("user_id", "user")),
+            session_id=str(payload.get("session_key", "default::web::local")),
+            filename=str(payload.get("filename", "audio.wav")),
+        )
+        result: dict[str, Any] = {"ok": outcome.ok, "error": outcome.error}
+        if outcome.ok:
+            result.update(text=outcome.text, tone_hint=outcome.tone_hint,
+                          emotion=outcome.emotion.to_dict())  # type: ignore[union-attr]
+        return result
+
+    @router.post("/api/media/tts")
+    async def media_tts(payload: dict[str, Any]) -> dict[str, Any]:
+        """Text -> audio bytes (base64); TTS-cleaning applied."""
+        import base64 as b64
+
+        result = await state.tts.synthesize(str(payload.get("text", "")))
+        if not result.ok:
+            return {"ok": False, "error": result.error}
+        return {"ok": True, "audio_b64": b64.b64encode(result.audio).decode(),
+                "mime": result.mime}
+
+    @router.post("/api/media/describe")
+    async def media_describe(payload: dict[str, Any]) -> dict[str, Any]:
+        """Image (url or base64) -> description for the chat context."""
+        import base64 as b64
+
+        image: str | bytes
+        if payload.get("image_url"):
+            image = str(payload["image_url"])
+        else:
+            image = b64.b64decode(payload.get("image_b64", ""))
+        result = await state.vision.describe(image,
+                                             question=str(payload.get("question", "")))
+        return {"ok": result.ok, "description": result.description, "error": result.error}
+
+    @router.post("/api/media/image")
+    async def media_image(payload: dict[str, Any]) -> dict[str, Any]:
+        """Prompt -> generated image (url or base64); disabled if unconfigured."""
+        import base64 as b64
+
+        result = await state.imagegen.generate(str(payload.get("prompt", "")))
+        if not result.ok:
+            return {"ok": False, "error": result.error}
+        out: dict[str, Any] = {"ok": True}
+        if result.url:
+            out["url"] = result.url
+        if result.image:
+            out["image_b64"] = b64.b64encode(result.image).decode()
+        return out
+
+    @router.get("/api/media/list")
+    async def media_list() -> list[dict[str, Any]]:
+        state.media_store.prune()  # housekeeping piggybacks on listing
+        return state.media_store.list()
+
     return router

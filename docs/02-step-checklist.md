@@ -64,9 +64,18 @@
 
 > Phase 3 验收记录（2026-12-10）：`pytest` 166 passed；合规扫描 + attribution + compileall 通过。新增运行依赖 `apscheduler`（MIT）；`ddgs`（MIT）为可选依赖，缺省优雅降级。
 
-## Phase 4 多模态 [未开始]
+## Phase 4 多模态 [完成]
 
-S4.1 ASR → S4.2 TTS → S4.3 语音情绪 → S4.4 视觉 → S4.5 图像生成（可选）→ S4.6 媒体治理
+| 步骤 | 任务 | 完成标志 |
+|---|---|---|
+| S4.1 | ASR 语音识别 | [完成] `src/media/asr.py`，OpenAI 兼容 /audio/transcriptions，6 项测试 |
+| S4.2 | TTS 语音合成 | [完成] `src/media/tts.py`，文本清洗 + /audio/speech，7 项测试 |
+| S4.3 | 语音情绪 | [完成] `src/media/voice_pipeline.py`，转写→情绪落库→语气提示，5 项测试 |
+| S4.4 | 视觉识别 | [完成] `src/media/vision.py`，多模态 chat.completions + data URL，6 项测试 |
+| S4.5 | 图像生成 | [完成] `src/media/imagegen.py`，images/generations（url/b64 双格式），6 项测试 |
+| S4.6 | 媒体治理与验收 | [完成] `src/media/store.py` + 路由接入 + 集成测试，19 项测试 |
+
+> Phase 4 验收记录（2026-12-10）：`pytest` 186 passed；合规 + attribution + compileall 通过。部署决策：全云 API（OpenAI 兼容协议），无本地模型；未配置的服务全部优雅降级；媒体文件有类型/大小/保留期三重治理；情绪词典补充"低落/沮丧/郁闷"等词。
 
 ## Phase 5 控制面与运维 [未开始]
 
