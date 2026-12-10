@@ -11,11 +11,14 @@ Design 4.2:
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
 from src.config import Settings, get_settings
 from src.models.message import OutboundMessage, Segment
+from src.storage.repository import Repository
+from src.memory.l1_l2 import WorkingMemory, EpisodicLog
 
 # handler(session_key, merged_text, history) -> segments to send
 TurnHandler = Callable[[str, str, list[dict[str, str]]], Awaitable[list[Segment]]]
@@ -37,10 +40,14 @@ class SessionManager:
         handler: TurnHandler,
         settings: Settings | None = None,
         max_pending: int = 50,
+        repository: Repository | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.handler = handler
         self.max_pending = max_pending
+        self.repo = repository
+        self.working_memory = WorkingMemory(capacity=8)
+        self.episodic_log = EpisodicLog(repository) if repository is not None else None
         self._sessions: dict[str, Session] = {}
         self._senders: list[Callable[[OutboundMessage], Awaitable[None]]] = []
 
@@ -48,7 +55,16 @@ class SessionManager:
         self._senders.append(sender)
 
     def get(self, key: str) -> Session:
-        return self._sessions.setdefault(key, Session(key=key))
+        if key in self._sessions:
+            return self._sessions[key]
+        session = Session(key=key)
+        # Restore persisted history on first access (restart recovery).
+        if self.repo is not None:
+            stored = self.repo.load_session(key)
+            if stored:
+                session.history = list(stored.get("state", {}).get("history", []))
+        self._sessions[key] = session
+        return session
 
     def is_busy(self, key: str) -> bool:
         s = self._sessions.get(key)
@@ -117,17 +133,39 @@ class SessionManager:
             if generation != session.generation:
                 return  # superseded by interject/stop
             session.history.append({"role": "user", "content": merged})
-            session.history.append(
-                {"role": "assistant", "content": "".join(s.as_text() for s in segments)}
-            )
+            assistant_text = "".join(s.as_text() for s in segments)
+            session.history.append({"role": "assistant", "content": assistant_text})
+            self.working_memory.push(session.key, "user", merged)
+            self.working_memory.push(session.key, "assistant", assistant_text)
             # session_key format: tenant::channel::chat_id (or a bare chat id).
             parts = session.key.split("::")
             if len(parts) >= 3:
-                channel, chat_id = parts[1], parts[2]
+                tenant_id, channel, chat_id = parts[0], parts[1], parts[2]
             elif len(parts) == 2:
-                channel, chat_id = parts[0], parts[1]
+                tenant_id, channel, chat_id = "default", parts[0], parts[1]
             else:
-                channel, chat_id = "web", parts[0]
+                tenant_id, channel, chat_id = "default", "web", parts[0]
+
+            if self.repo is not None:
+                try:
+                    self.repo.save_session(
+                        session.key, tenant_id, chat_id, "", channel, chat_id,
+                        {"history": session.history},
+                    )
+                    self.repo.append_message(
+                        session.key, "user", [{"type": "text", "data": {"text": merged}}]
+                    )
+                    self.repo.append_message(
+                        session.key, "assistant",
+                        [{"type": "text", "data": {"text": assistant_text}}],
+                    )
+                    if self.episodic_log is not None:
+                        self.episodic_log.record_turn(
+                            session.key, merged, assistant_text,
+                            tenant_id=tenant_id, user_id=chat_id,
+                        )
+                except Exception:  # persistence must never break the chat loop
+                    logging.getLogger(__name__).exception("persist turn failed")
             outbound = OutboundMessage(
                 session_key=session.key,
                 segments=segments,

@@ -55,9 +55,12 @@ def main() -> int:
             problems.append(f"[registry] incomplete row: {r[:5]}")
 
     # License text presence for each distinct project.
+    license_files = list(LICENSES.glob("*.txt")) if LICENSES.exists() else []
     for project in {r[1] for r in active}:
-        slug = re.sub(r"[^a-zA-Z0-9]+", "-", project).strip("-").lower()
-        if not any(LICENSES.glob(f"{slug}*")):
+        # Match by project short name (last path segment) to allow flexible
+        # license filenames such as "vaderSentiment-MIT.txt".
+        short = project.rstrip("/").split("/")[-1].lower()
+        if not any(short in f.name.lower() for f in license_files):
             problems.append(f"[license] missing text for {project} in third_party/licenses/")
 
     # Ratio check: rough line-count estimate per project from registry files.

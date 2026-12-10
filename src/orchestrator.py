@@ -11,9 +11,14 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, StateGraph
 
+from collections.abc import Awaitable, Callable
+
 from src.config import Settings, get_settings
 from src.llm.gateway import LLMGateway
 from src.models.message import Segment
+
+# Phase 2 context hook: (session_key, user_text, history) -> extra system text.
+ContextProvider = Callable[[str, str, list[dict[str, str]]], Awaitable[str]]
 
 
 class TurnState(TypedDict, total=False):
@@ -43,9 +48,11 @@ class Orchestrator:
         self,
         gateway: LLMGateway | None = None,
         settings: Settings | None = None,
+        context_provider: ContextProvider | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.gateway = gateway or LLMGateway(settings=self.settings)
+        self.context_provider = context_provider
         self.graph = self._build_graph()
 
     def _build_graph(self):
@@ -60,9 +67,19 @@ class Orchestrator:
         return builder.compile()
 
     async def _prepare(self, state: TurnState) -> dict[str, Any]:
-        messages: list[dict[str, str]] = [
-            {"role": "system", "content": self.settings.system_prompt}
-        ]
+        system_text = self.settings.system_prompt
+        if self.context_provider is not None:
+            try:
+                extra = await self.context_provider(
+                    state.get("session_key", "default"),
+                    state["user_text"],
+                    state.get("history", []),
+                )
+                if extra:
+                    system_text = f"{system_text}\n\n{extra}"
+            except Exception:  # context enrichment must never break a turn
+                pass
+        messages: list[dict[str, str]] = [{"role": "system", "content": system_text}]
         messages.extend(state.get("history", []))
         messages.append({"role": "user", "content": state["user_text"]})
         return {"_messages": messages}

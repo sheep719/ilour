@@ -31,9 +31,22 @@
 
 > Phase 1 验收记录（2026-12-10）：`pytest` 40 passed；`tools/check_policy.py` 通过；`compileall` 通过。全部网关请求用 `httpx.MockTransport` 完成，无需真实密钥或本地模型。
 
-## Phase 2 人格、记忆与情感 [未开始]
+## Phase 2 人格、记忆与情感 [完成]
 
-S2.1 数据仓储 → S2.2 PersonaCard → S2.3 世界书 → S2.4 记忆 L1/L2 → S2.5 记忆 L3 → S2.6 记忆 L4 → S2.7 情绪状态 → S2.8 表达 → S2.9 七种内容生成 → S2.10 阶段验收
+| 步骤 | 任务 | 完成标志 |
+|---|---|---|
+| S2.1 | M14 数据仓储 | [完成] `src/storage/repository.py`，重启恢复测试通过 |
+| S2.2 | M09 PersonaCard | [完成] `src/persona/card.py` + `importer.py`，真实 avatar.md 与 .krp 导入 |
+| S2.3 | M09 世界书 | [完成] `src/persona/worldbook.py`，触发/order/预算/sticky/cooldown |
+| S2.4 | M08 记忆 L1/L2 | [完成] `src/memory/l1_l2.py`，工作窗口 + 情景日志按 round/时间查询 |
+| S2.5 | M08 记忆 L3 | [完成] `src/memory/l3.py`，混合召回 + 冲突 superseded_by |
+| S2.6 | M08 记忆 L4 | [完成] `src/memory/l4.py`，阈值压缩 + 日记 |
+| S2.7 | M10 情绪状态 | [完成] `src/emotion/state.py`，分类 + VAD + 融合 + 落库 |
+| S2.8 | M10 表达 | [完成] `src/emotion/render.py`，分段节奏 + 表情 + 打断清空 |
+| S2.9 | 七种内容生成 | [完成] `src/content/generator.py`，7 命令 + 模板 + 持久化 |
+| S2.10 | 阶段验收 | [完成] `tests/test_phase2_integration.py`，102 项测试全过 |
+
+> Phase 2 验收记录（2026-12-10）：`pytest` 102 passed；合规扫描 + attribution + compileall 通过。人格/世界书/记忆已接入编排器 `context_provider`，`tests/test_context_assembly.py` 验证其进入 LLM system prompt。开源复用：引入 VADER（MIT）的 `normalize` 函数一处，已登记 `THIRD_PARTY.md` 并保存许可证原文，占比 <30%。
 
 ## Phase 3 工具与主动能力 [未开始]
 

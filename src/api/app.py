@@ -14,6 +14,10 @@ from src.core.session import SessionManager
 from src.llm.gateway import LLMGateway
 from src.models.message import Segment, OutboundMessage
 from src.orchestrator import Orchestrator
+from src.storage.repository import SQLiteRepository
+from src.memory.l3 import SemanticMemory
+from src.memory.l4 import LLMSummarizer, SummaryMemory
+from src.context import ContextAssembler
 from src.api.routes import build_control_router
 
 
@@ -23,14 +27,24 @@ class AppState:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self.gateway = LLMGateway(settings=self.settings)
-        self.orchestrator = Orchestrator(gateway=self.gateway, settings=self.settings)
+        self.repo = SQLiteRepository(self.settings.db_path)
+        self.semantic = SemanticMemory(self.repo)
+        self.summary = SummaryMemory(self.repo, LLMSummarizer(self.gateway))
+        self.context = ContextAssembler(semantic=self.semantic, summary=self.summary)
+        self.orchestrator = Orchestrator(
+            gateway=self.gateway,
+            settings=self.settings,
+            context_provider=self.context,
+        )
         self.web_adapter = WebAdapter()
 
         async def turn_handler(key: str, text: str, history: list[dict[str, str]]) -> list[Segment]:
             state = await self.orchestrator.run_turn(text, session_key=key, history=history)
             return state["segments"]  # type: ignore[return-value]
 
-        self.sessions = SessionManager(turn_handler, settings=self.settings)
+        self.sessions = SessionManager(
+            turn_handler, settings=self.settings, repository=self.repo
+        )
         self.sessions.add_sender(self.web_adapter.send)
 
 

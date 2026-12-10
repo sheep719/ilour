@@ -364,9 +364,11 @@ flowchart LR
 
 ---
 
-### Phase 2 — 人格、记忆与情感
+### Phase 2 — 人格、记忆与情感（已完成 ✅ 2026-12-10）
 
 目标：对齐 1.4"像一个人"的体验，并补上语义检索。
+
+> 验收记录：`pytest` 102 passed；合规 / attribution / compileall 通过。S2.1–S2.10 全部交付：`src/storage/`、`src/persona/`、`src/memory/`、`src/emotion/`、`src/content/` + `src/context.py`（装配进编排器）。人格卡支持 avatar.md 与 .krp 导入；记忆四级（L1 窗口 / L2 情景 / L3 语义混合召回+冲突消解 / L4 摘要日记）；情绪分类+VAD+融合落 emotion_events；表达层分段节奏与打断清空；7 种内容命令。开源复用按"博采众长"规则执行：VADER（MIT）normalize 函数一处，逐处登记于 `THIRD_PARTY.md`，许可证存 `third_party/licenses/`，`tools/check_attribution.py` 校验单一来源 ≤30%。
 
 | 步骤 | 任务 | 产出 | 验收 | 依赖 |
 |---|---|---|---|---|

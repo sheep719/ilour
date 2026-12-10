@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     sentence_delimiters: str = "$"
 
     data_dir: str = "./data"
+    db_path: str = "./data/ilour.db"
     system_prompt: str = (
         "你是一位温柔、耐心且善于倾听的陪伴者。用自然、口语化的中文回复，"
         "像朋友一样说话。每次回复控制在 1 到 4 句话，不要在回复里输出动作描写或括号注释。"
