@@ -93,3 +93,29 @@ async def test_ddgs_backend_lazy_import_failure_is_soft():
         installed = False
     # Either state is acceptable; the point is no import-time crash above.
     assert installed in (True, False)
+
+
+def test_proxy_resolves_from_argument_then_env(monkeypatch):
+    # 1. explicit argument wins
+    try:
+        backend = DDGSBackend(proxy="http://p1:7897")
+        assert backend.proxy == "http://p1:7897"
+    except RuntimeError:
+        pass  # ddgs not installed in this env
+    # 2. falls back to EC_SEARCH_PROXY
+    monkeypatch.setenv("EC_SEARCH_PROXY", "http://p2:7897")
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.delenv("HTTP_PROXY", raising=False)
+    try:
+        backend = DDGSBackend()
+        assert backend.proxy == "http://p2:7897"
+    except RuntimeError:
+        pass
+    # 3. then standard env vars
+    monkeypatch.delenv("EC_SEARCH_PROXY")
+    monkeypatch.setenv("HTTPS_PROXY", "http://p3:7897")
+    try:
+        backend = DDGSBackend()
+        assert backend.proxy == "http://p3:7897"
+    except RuntimeError:
+        pass

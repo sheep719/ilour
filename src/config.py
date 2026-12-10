@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     generic_adapter_secret: str = ""
     generic_outbound_url: str = ""
 
+    # Web search (S3.5): proxy for DuckDuckGo backend; empty = use env vars.
+    search_proxy: str = ""
+
     queue_timeout: float = 8.0
     stop_word: str = "/stop"
     sentence_delimiters: str = "$"

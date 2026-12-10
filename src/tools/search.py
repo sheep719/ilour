@@ -60,16 +60,24 @@ class NullBackend(SearchBackend):
 
 
 class DDGSBackend(SearchBackend):
-    """DuckDuckGo search via `ddgs` (MIT). Optional dependency."""
+    """DuckDuckGo search via `ddgs` (MIT). Optional dependency.
+
+    DuckDuckGo is not reachable from some networks without a proxy; the
+    proxy is taken from the `proxy` argument, the `EC_SEARCH_PROXY` setting,
+    or the standard HTTPS_PROXY/HTTP_PROXY environment variables, in that
+    order. An unreachable network raises inside `search()`, which the
+    `SearchTool` chain treats as "try next backend / degrade gracefully".
+    """
 
     name = "ddgs"
 
-    def __init__(self) -> None:
+    def __init__(self, proxy: str = "", timeout: float = 20.0) -> None:
         try:
             from ddgs import DDGS  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError("ddgs package not installed") from exc
-        self._ddgs = DDGS()
+        self.proxy = proxy or _env_proxy()
+        self._ddgs = DDGS(proxy=self.proxy or None, timeout=timeout)
 
     async def search(self, query: str, max_results: int = 5) -> list[SearchResult]:
         # ddgs is sync; a thread keeps the event loop responsive.
@@ -89,6 +97,15 @@ class DDGSBackend(SearchBackend):
                 )
             )
         return results
+
+
+def _env_proxy() -> str:
+    import os
+
+    return (os.environ.get("EC_SEARCH_PROXY")
+            or os.environ.get("HTTPS_PROXY")
+            or os.environ.get("HTTP_PROXY")
+            or "").strip()
 
 
 class SearchTool:

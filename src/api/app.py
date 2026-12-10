@@ -18,6 +18,7 @@ from src.orchestrator import Orchestrator
 from src.storage.repository import SQLiteRepository
 from src.memory.l3 import SemanticMemory
 from src.memory.l4 import LLMSummarizer, SummaryMemory
+from src.tools.search import DDGSBackend, NullBackend, SearchTool
 from src.context import ContextAssembler
 from src.api.routes import build_control_router
 
@@ -38,6 +39,13 @@ class AppState:
             context_provider=self.context,
         )
         self.web_adapter = WebAdapter()
+
+        # Web search: real DuckDuckGo backend when ddgs is installed,
+        # graceful NullBackend otherwise.
+        try:
+            self.search = SearchTool([DDGSBackend(proxy=self.settings.search_proxy)])
+        except RuntimeError:
+            self.search = SearchTool([NullBackend()])
 
         async def turn_handler(key: str, text: str, history: list[dict[str, str]]) -> list[Segment]:
             state = await self.orchestrator.run_turn(text, session_key=key, history=history)
