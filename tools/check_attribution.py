@@ -1,9 +1,10 @@
 """Phase 2+ attribution check for reused open-source code.
 
-Rules (docs/00-decisions.md):
+Rules (docs/00-decisions.md, 2026-12-10 revision):
   1. Every reused snippet must have a THIRD_PARTY.md row with source/license/file.
   2. License texts of reused code must exist under third_party/licenses/.
-  3. A single upstream project must not contribute more than 30% of source lines.
+  3. A single upstream project must not contribute more than 20% of source lines.
+  4. Total contributed lines must not exceed 70% of source lines.
 
 Run: python tools/check_attribution.py
 """
@@ -17,7 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = ROOT / "THIRD_PARTY.md"
 LICENSES = ROOT / "third_party" / "licenses"
-MAX_RATIO = 0.30
+MAX_RATIO_PER_PROJECT = 0.20
+MAX_RATIO_TOTAL = 0.70
 
 
 def parse_rows(text: str) -> list[list[str]]:
@@ -65,18 +67,27 @@ def main() -> int:
 
     # Ratio check: rough line-count estimate per project from registry files.
     total_lines = count_source_lines()
-    for project in {r[1] for r in active}:
-        files = [r[0] for r in active if r[1] == project]
+    contributed_total = 0
+    seen_files: set[str] = set()
+    for project in sorted({r[1] for r in active}):
+        files = [r[0] for r in active if r[1] == project and r[0] not in seen_files]
         contributed = 0
         for rel in files:
+            seen_files.add(rel)
             path = ROOT / rel
             if path.exists():
                 contributed += sum(1 for _ in path.read_text(encoding="utf-8", errors="ignore").splitlines())
-        if total_lines and contributed / total_lines > MAX_RATIO:
+        contributed_total += contributed
+        if total_lines and contributed / total_lines > MAX_RATIO_PER_PROJECT:
             problems.append(
                 f"[ratio] {project} contributes {contributed}/{total_lines} lines "
-                f"({contributed / total_lines:.0%} > {MAX_RATIO:.0%})"
+                f"({contributed / total_lines:.0%} > {MAX_RATIO_PER_PROJECT:.0%})"
             )
+    if total_lines and contributed_total / total_lines > MAX_RATIO_TOTAL:
+        problems.append(
+            f"[ratio-total] all upstream projects contribute {contributed_total}/{total_lines} lines "
+            f"({contributed_total / total_lines:.0%} > {MAX_RATIO_TOTAL:.0%})"
+        )
 
     if problems:
         print("Attribution violations found:")
