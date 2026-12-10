@@ -15,6 +15,8 @@ jobs:
           python-version: "3.13"
       - name: Compliance scan
         run: python tools/check_policy.py
+      - name: Attribution scan
+        run: python tools/check_attribution.py
       - name: Syntax check
         run: python -m compileall -q src tests tools
 

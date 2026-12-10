@@ -25,10 +25,24 @@ Gradio, APScheduler, promptfoo, OpenTelemetry, Langfuse（仅 MIT 部分）。
 上述项目中仅 SillyTavern 的 World Info 机制、Character Card V2/V3 字段语义可作为设计参考，
 不得复制其代码或规范文本。
 
+## 代码级复用规则（博采众长）
+
+运行依赖之外，若直接引入开源**代码片段**（而非仅作依赖安装）：
+
+- 仅允许 MIT / Apache-2.0 / BSD 项目；
+- 每个模块至少参考 2 个不同来源，禁止整模块取自单一项目；
+- 单一项目贡献代码行数 ≤ 本仓库源码总行数的 30%；
+- 每处引入在 `THIRD_PARTY.md` 登记，许可证原文存 `third_party/licenses/`；
+- KouriChat 两仓库只参考语义不复制源码（Non-Commercial）；
+- AGPL/LGPL/带营收门槛或品牌条款项目不进入主代码。
+
+Phase 2 拟引入的来源（每个模块分散取用）：JSONL 日志格式思路参考 LangMem；混合召回打分思路参考 Mem0；世界书触发语义参考 Character Card World Info 字段（仅语义）；均需逐处登记。
+
 ## CI 检查
 
-`.github/workflows/ci.yml` 调用 `tools/check_policy.py`：
+`.github/workflows/ci.yml` 调用 `tools/check_policy.py` 与 `tools/check_attribution.py`：
 
 1. 扫描提交内容中的非工程类表述；
 2. 扫描源代码中的腾讯系 SDK 名称；
-3. 检查依赖文件中的禁止许可证关键词。
+3. 检查依赖文件中的禁止许可证关键词；
+4. 校验 `THIRD_PARTY.md` 登记的完整性（S2 起启用）。
