@@ -342,9 +342,11 @@ flowchart LR
 
 ---
 
-### Phase 1 — 对话闭环 MVP（进行中）
+### Phase 1 — 对话闭环 MVP（已完成 ✅ 2026-12-10）
 
 目标：一条消息从适配器进、LLM 出、分段回到用户。
+
+> 验收记录：`pytest` 40 passed；合规扫描 + compileall 通过。九步 S1.1–S1.9 全部交付，落地文件见 `src/` 与 `tests/`；网关请求用 `httpx.MockTransport` 完成，无真实密钥依赖。修复记录：本地端点默认端口由 8000 改为 8001 避免与应用冲突；`SettingsConfigDict` 改从 `pydantic_settings` 导入；WebAdapter 路由按 session_key 优先以匹配完整会话键。
 
 | 步骤 | 任务 | 产出 | 验收 | 依赖 |
 |---|---|---|---|---|

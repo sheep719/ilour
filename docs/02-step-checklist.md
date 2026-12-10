@@ -15,19 +15,21 @@
 | S0.5 | Docker 基线 | `docker compose config` 通过 |
 | S0.6 | 远端同步 | `origin/main` 可访问，工作树干净 |
 
-## Phase 1 对话闭环 MVP [进行中]
+## Phase 1 对话闭环 MVP [完成]
 
 | 步骤 | 任务 | 完成标志 |
 |---|---|---|
-| S1.1 | 安装并锁定依赖 | `import fastapi,langgraph` 成功 |
-| S1.2 | M02 消息模型 | Segment/Inbound/Outbound 单测通过 |
-| S1.3 | M03 事件总线与命令路由 | emit/relay/stop 单测通过 |
-| S1.4 | M06 LLM 双模式网关 | API 与本地各完成一次请求 |
-| S1.5 | M05 编排器最小图 | prepare→generate→segment 跑通 |
-| S1.6 | M04 会话管理 | 防抖 + `/stop` + 会话隔离 |
-| S1.7 | M01 Web/CLI 适配器 | WebSocket 与 CLI 各跑通一次 |
-| S1.8 | M15 最小控制台 | 配置、聊天、日志三项可用 |
-| S1.9 | 端到端验收 | 多轮对话 + 分段 + 密钥不明文 |
+| S1.1 | 安装并锁定依赖 | [完成] `.venv` + `requirements.lock.txt`，import 成功 |
+| S1.2 | M02 消息模型 | [完成] `src/models/message.py`，6 项单测通过 |
+| S1.3 | M03 事件总线与命令路由 | [完成] `src/core/events.py` / `router.py`，emit/relay/stop 通过 |
+| S1.4 | M06 LLM 双模式网关 | [完成] `src/llm/gateway.py`，API/本地各一次请求（mock transport） |
+| S1.5 | M05 编排器最小图 | [完成] `src/orchestrator.py`，prepare→generate→segment 跑通 |
+| S1.6 | M04 会话管理 | [完成] `src/core/session.py`，防抖 + `/stop` + 会话隔离 + interject |
+| S1.7 | M01 Web/CLI 适配器 | [完成] `src/adapters/*` + `src/api/*`，WebSocket 与 CLI 各跑通 |
+| S1.8 | M15 最小控制台 | [完成] `src/static/index.html`，配置/聊天/日志三项可用 |
+| S1.9 | 端到端验收 | [完成] `tests/test_e2e.py`，40 项测试全过、合规扫描通过 |
+
+> Phase 1 验收记录（2026-12-10）：`pytest` 40 passed；`tools/check_policy.py` 通过；`compileall` 通过。全部网关请求用 `httpx.MockTransport` 完成，无需真实密钥或本地模型。
 
 ## Phase 2 人格、记忆与情感 [未开始]
 

@@ -12,8 +12,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, SettingsConfigDict
-from pydantic_settings import BaseSettings
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_api_model: str = "deepseek-chat"
 
-    llm_local_base: str = "http://127.0.0.1:8000/v1"
+    llm_local_base: str = "http://127.0.0.1:8001/v1"
     llm_local_model: str = "Qwen/Qwen2.5-7B-Instruct"
 
     llm_temperature: float = 0.8
@@ -71,7 +71,7 @@ class Settings(BaseSettings):
         except (OSError, ValueError):
             return self
         if isinstance(payload, dict):
-            allowed = self.model_fields.keys()
+            allowed = type(self).model_fields.keys()
             updates = {k: v for k, v in payload.items() if k in allowed and k != "llm_api_key"}
             if updates:
                 return self.model_copy(update=updates)
@@ -86,7 +86,7 @@ class Settings(BaseSettings):
                 current = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 current = {}
-        allowed = set(self.model_fields.keys()) - {"llm_api_key"}
+        allowed = set(type(self).model_fields.keys()) - {"llm_api_key"}
         current.update({k: v for k, v in updates.items() if k in allowed})
         path.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
 
