@@ -59,3 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return FileResponse(str(static_dir / "index.html"))
 
     return app
+
+
+# Module-level ASGI app so ``uvicorn src.api.app:app`` works directly.
+app = create_app()
