@@ -23,6 +23,10 @@ from src.storage.repository import SQLiteRepository
 from src.reminder.scheduler import ReminderScheduler
 from src.reminder.store import ReminderStore
 from src.security.rbac import AccessControl
+from src.security.guardrails import Guardrails
+from src.security.privacy import PrivacyService
+from src.security.ratelimit import RateLimiter
+from src.security.referral import CrisisReferral
 from src.security.secrets import SecretRing
 from src.observability import OTLPExporter, TraceCollector, attach_structured_logging
 from src.ops import UpdateManager
@@ -63,6 +67,8 @@ class AppState:
             settings=self.settings,
             context_provider=self.context,
             tracer=self.traces if self.settings.trace_enabled else None,
+            crisis_referral=CrisisReferral(self.repo, self.settings),
+            guardrails=Guardrails(self.repo),
         )
         self.web_adapter = WebAdapter()
 
@@ -77,8 +83,15 @@ class AppState:
             state = await self.orchestrator.run_turn(text, session_key=key, history=history)
             return state["segments"]  # type: ignore[return-value]
 
+        self.limiter = RateLimiter(
+            per_user=self.settings.ratelimit_per_user,
+            per_tenant=self.settings.ratelimit_per_tenant,
+            global_limit=self.settings.ratelimit_global,
+            window_seconds=self.settings.ratelimit_window,
+        )
         self.sessions = SessionManager(
-            turn_handler, settings=self.settings, repository=self.repo
+            turn_handler, settings=self.settings, repository=self.repo,
+            limiter=self.limiter,
         )
         self.sessions.add_sender(self.web_adapter.send)
 
@@ -125,6 +138,9 @@ class AppState:
         # M13 access control + M11 scheduler (S5.1 control plane wiring).
         self.access = AccessControl()
         self.reminders = ReminderStore(self.repo)
+        self.privacy = PrivacyService(
+            self.repo, self.settings.privacy_days, media_store=self.media_store
+        )
 
         async def deliver_reminder(session_key: str, message: str) -> None:
             chat_id = session_key.split("::")[-1] if "::" in session_key else session_key
@@ -164,6 +180,19 @@ class AppState:
                 OTLPExporter(fresh.otel_endpoint, fresh.otel_headers_json)
                 if fresh.otel_endpoint else None
             )
+        if hasattr(self.orchestrator, "crisis"):
+            self.orchestrator.crisis.llm_review = fresh.crisis_llm_review
+        if getattr(self.orchestrator, "crisis_referral", None) is not None:
+            self.orchestrator.crisis_referral.settings = fresh
+        if hasattr(self, "privacy"):
+            self.privacy.privacy_days = max(1, fresh.privacy_days)
+        if hasattr(self, "limiter"):
+            self.limiter.limits = {
+                "user": max(1, fresh.ratelimit_per_user),
+                "tenant": max(1, fresh.ratelimit_per_tenant),
+                "global": max(1, fresh.ratelimit_global),
+            }
+            self.limiter.window = max(1.0, fresh.ratelimit_window)
 
     def load_settings(self) -> Settings:
         return self.settings.apply_overlay().resolve_secrets(self.secrets)

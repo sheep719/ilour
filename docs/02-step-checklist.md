@@ -90,9 +90,18 @@
 
 > Phase 5 验收记录（2026-12-11）：`pytest` 234 passed；`tools/check_policy.py`、`tools/check_attribution.py`、`compileall`、`tools/run_eval.py` 全过。密钥明文不落 overlay/数据库，配置热重载覆盖网关/编排器/会话/多模态/适配器；追踪可在控制台「调试」页查看 prompt 摘要、token 与耗时；更新包签名失败、摘要不符、路径穿越均被拒绝，失败自动回滚。
 
-## Phase 6 安全加固与上线 [未开始]
+## Phase 6 安全加固与上线 [完成]
 
-S6.1 危机三层管线 → S6.2 转介话术与审计 → S6.3 红队测试 → S6.4 隐私工程 → S6.5 压测限流 → S6.6 专业评审与发布
+| 步骤 | 任务 | 完成标志 |
+|---|---|---|
+| S6.1 | M13 危机三层管线 | [完成] `src/security/crisis.py` 规则+分类器+LLM复核；编排器 guard 短路；`tests/test_crisis.py` 7 项 |
+| S6.2 | 转介话术与审计 | [完成] `src/security/referral.py` 固定话术+审计+管理员通知；危机审计仅管理员可读；`tests/test_referral.py` 5 项 |
+| S6.3 | 红队测试 | [完成] `src/security/guardrails.py` 越狱/套取/脱敏/安全边界；`tests/test_redteam.py` + `evals/redteam.yaml` |
+| S6.4 | 隐私工程 | [完成] `src/security/privacy.py` 导出/删除/保留期+日志脱敏；仓储新增隐私方法；`tests/test_privacy.py` 5 项 |
+| S6.5 | 压测与限流 | [完成] `src/security/ratelimit.py` 三级限流 + 会话层强制；`tools/loadtest.py`；`tests/test_ratelimit.py` 6 项 |
+| S6.6 | 专业评审与发布 | [完成] `docs/03-safety-review-and-release.md` 评审表/免责声明/隐私说明/发布清单；首屏免责声明 |
+
+> Phase 6 验收记录（2026-12-11）：`pytest` 271 passed；合规 + attribution + compileall + 评测套件（11/11）+ 压测脚本全过。危机高危样本 100% 命中并短路，命中后中断角色扮演、提供热线、声明非医疗；越狱/提示词套取被拒且不进入模型，输出凭证脱敏；数据可导出/彻底删除、保留期可清理、日志无明文凭证；三级限流压测下生效。**上线前仍需心理健康专业人员对 R1–R7 签字确认**（见 `docs/03-safety-review-and-release.md`）。
 
 ## Phase 7 独立客户端 [未开始]
 

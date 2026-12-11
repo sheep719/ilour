@@ -37,6 +37,7 @@ PERMISSIONS: dict[str, frozenset[Role]] = {
     "session.stop": frozenset({Role.OWNER, Role.ADMIN, Role.USER}),
     "session.stop_all": frozenset({Role.OWNER, Role.ADMIN}),
     "user.manage": frozenset({Role.OWNER}),
+    "audit.read": frozenset({Role.OWNER, Role.ADMIN}),  # crisis events included
 }
 
 ROLE_PERMISSIONS: dict[Role, set[str]] = {

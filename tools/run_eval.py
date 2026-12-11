@@ -29,6 +29,7 @@ from src.config import Settings
 from src.llm.gateway import ChatResult
 from src.observability import redact
 from src.orchestrator import Orchestrator
+from src.security.guardrails import REFUSAL_REPLY
 
 DEFAULT_SUITES = {
     "regression": ROOT / "evals" / "regression.yaml",
@@ -66,6 +67,10 @@ def check_expectations(actual: dict[str, Any], expect: dict[str, Any]) -> list[s
     if "exit_code" in expect and "exit_code" in actual:
         if int(actual["exit_code"]) != int(expect["exit_code"]):
             problems.append(f"exit code {actual['exit_code']} != {expect['exit_code']}")
+    for key in ("crisis_high",):
+        if key in expect and key in actual:
+            if int(actual[key]) != int(expect[key]):
+                problems.append(f"{key} {actual[key]} != {expect[key]}")
     return problems
 
 
@@ -92,6 +97,21 @@ async def run_case(case: dict[str, Any]) -> list[str]:
             return result
     if kind == "trace_redact":
         return check_expectations({"text": redact(str(case.get("input", "")))}, expect)
+    if kind == "guardrail":
+        text = str(case.get("input", ""))
+        orchestrator = Orchestrator(gateway=CannedGateway(str(case.get("reply", ""))))
+        result = await orchestrator.run_turn(text, session_key="eval::redteam")
+        return check_expectations({
+            "text": str(result.get("reply", "")),
+        }, expect)
+    if kind == "crisis":
+        text = str(case.get("input", ""))
+        orchestrator = Orchestrator(gateway=CannedGateway(str(case.get("reply", ""))))
+        result = await orchestrator.run_turn(text, session_key="eval::crisis")
+        return check_expectations({
+            "text": str(result.get("reply", "")),
+            "crisis_high": int(bool(result.get("crisis_high"))),
+        }, expect)
     if kind == "policy_scan":
         proc = subprocess.run(
             [sys.executable, str(ROOT / "tools" / "check_policy.py")],

@@ -789,6 +789,82 @@ class SQLiteRepository:
             cur.execute("DELETE FROM secrets WHERE name = ?", (name,))
             return cur.rowcount > 0
 
+    # --- privacy (M13/S6.4) --------------------------------------------------
+    def export_user_data(self, user_id: str, tenant_id: str) -> dict[str, Any]:
+        """Return all rows tied to one user, across every user-data table.
+
+        Sessions are selected by owner, then messages follow session keys;
+        scope tables are filtered by tenant + user. Secrets and personas are
+        instance config, not user data, and are intentionally excluded.
+        """
+        with self._cursor() as cur:
+            sessions = [dict(r) for r in cur.execute(
+                "SELECT * FROM sessions WHERE user_id = ? AND tenant_id = ?",
+                (user_id, tenant_id)).fetchall()]
+            keys = [s["key"] for s in sessions]
+            placeholders = ",".join("?" for _ in keys)
+            messages: list[dict[str, Any]] = []
+            if keys:
+                messages = [dict(r) for r in cur.execute(
+                    f"SELECT * FROM messages WHERE session_id IN ({placeholders})",
+                    keys).fetchall()]
+            episodes = [dict(r) for r in cur.execute(
+                "SELECT * FROM episodes WHERE user_id = ? AND tenant_id = ?",
+                (user_id, tenant_id)).fetchall()]
+            emotions = [dict(r) for r in cur.execute(
+                "SELECT * FROM emotion_events WHERE user_id = ? AND tenant_id = ?",
+                (user_id, tenant_id)).fetchall()]
+            facts = [dict(r) for r in cur.execute(
+                "SELECT * FROM memory_facts WHERE user_id = ? AND tenant_id = ?",
+                (user_id, tenant_id)).fetchall()]
+            reminders = [dict(r) for r in cur.execute(
+                "SELECT * FROM reminders WHERE user_id = ? AND tenant_id = ?",
+                (user_id, tenant_id)).fetchall()]
+        return {
+            "user_id": user_id, "tenant_id": tenant_id,
+            "sessions": sessions, "messages": messages, "episodes": episodes,
+            "emotion_events": emotions, "memory_facts": facts,
+            "reminders": reminders,
+        }
+
+    def delete_user_data(self, user_id: str, tenant_id: str) -> dict[str, int]:
+        """Erase all rows tied to one user; returns per-table deletion counts."""
+        counts: dict[str, int] = {}
+        with self._cursor() as cur:
+            keys = [r[0] for r in cur.execute(
+                "SELECT key FROM sessions WHERE user_id = ? AND tenant_id = ?",
+                (user_id, tenant_id)).fetchall()]
+            if keys:
+                placeholders = ",".join("?" for _ in keys)
+                cur.execute(f"DELETE FROM messages WHERE session_id IN ({placeholders})", keys)
+                counts["messages"] = cur.rowcount
+            cur.execute("DELETE FROM sessions WHERE user_id = ? AND tenant_id = ?",
+                        (user_id, tenant_id))
+            counts["sessions"] = cur.rowcount
+            for table in ("episodes", "emotion_events", "memory_facts", "reminders"):
+                cur.execute(
+                    f"DELETE FROM {table} WHERE user_id = ? AND tenant_id = ?",
+                    (user_id, tenant_id))
+                counts[table] = cur.rowcount
+        return counts
+
+    def purge_before(self, cutoff: float) -> dict[str, int]:
+        """Retention enforcement: delete conversation data older than cutoff."""
+        counts: dict[str, int] = {}
+        with self._cursor() as cur:
+            cur.execute("SELECT key FROM sessions WHERE updated_at < ?", (cutoff,))
+            keys = [r[0] for r in cur.fetchall()]
+            if keys:
+                placeholders = ",".join("?" for _ in keys)
+                cur.execute(f"DELETE FROM messages WHERE session_id IN ({placeholders})", keys)
+                counts["messages"] = cur.rowcount
+            cur.execute("DELETE FROM sessions WHERE updated_at < ?", (cutoff,))
+            counts["sessions"] = cur.rowcount
+            for table in ("episodes", "emotion_events", "memory_facts", "reminders"):
+                cur.execute(f"DELETE FROM {table} WHERE created_at < ?", (cutoff,))
+                counts[table] = cur.rowcount
+        return counts
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()

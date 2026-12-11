@@ -18,6 +18,9 @@ from src.config import Settings, get_settings
 from src.llm.gateway import LLMGateway
 from src.models.message import Segment
 from src.observability.tracing import TraceCollector, redact, trace_id_var
+from src.security.crisis import CrisisPipeline
+from src.security.guardrails import Guardrails, REFUSAL_REPLY, SAFETY_BOUNDARIES
+from src.security.referral import CrisisReferral, render_referral
 
 # Phase 2 context hook: (session_key, user_text, history) -> extra system text.
 ContextProvider = Callable[[str, str, list[dict[str, str]]], Awaitable[str]]
@@ -34,6 +37,9 @@ class TurnState(TypedDict, total=False):
     error: str
     usage: dict[str, Any]
     trace_id: str
+    crisis: dict[str, Any]
+    crisis_high: bool
+    guardrail: dict[str, Any]
 
 
 def split_segments(text: str, delimiters: str = "$") -> list[Segment]:
@@ -53,26 +59,71 @@ class Orchestrator:
         settings: Settings | None = None,
         context_provider: ContextProvider | None = None,
         tracer: TraceCollector | None = None,
+        crisis: CrisisPipeline | None = None,
+        crisis_referral: CrisisReferral | None = None,
+        guardrails: Guardrails | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.gateway = gateway or LLMGateway(settings=self.settings)
         self.context_provider = context_provider
         self.tracer = tracer
+        self.crisis = crisis or CrisisPipeline(
+            gateway=self.gateway, llm_review=self.settings.crisis_llm_review
+        )
+        self.crisis_referral = crisis_referral
+        self.guardrails = guardrails or Guardrails()
         self.graph = self._build_graph()
 
     def _build_graph(self):
         builder = StateGraph(TurnState)
+        builder.add_node("guard", self._guard)
         builder.add_node("prepare", self._prepare)
         builder.add_node("generate", self._generate)
         builder.add_node("segment", self._segment)
-        builder.set_entry_point("prepare")
+        builder.set_entry_point("guard")
+
+        def after_guard(state: TurnState) -> str:
+            blocked = state.get("crisis_high") or (state.get("guardrail") or {}).get("action") == "refuse"
+            return "blocked" if blocked else "continue"
+
+        builder.add_conditional_edges(
+            "guard", after_guard, {"blocked": END, "continue": "prepare"}
+        )
         builder.add_edge("prepare", "generate")
         builder.add_edge("generate", "segment")
         builder.add_edge("segment", END)
         return builder.compile()
 
+    async def _guard(self, state: TurnState) -> dict[str, Any]:
+        """M13 safety hook: HIGH risk / jailbreak never reaches generation."""
+        text = state.get("user_text", "")
+        assessment = await self.crisis.assess(text)
+        data = assessment.to_dict()
+        if assessment.is_high:
+            if self.crisis_referral is not None:
+                reply = await self.crisis_referral.handle(
+                    state.get("session_key", ""), assessment
+                )
+            else:
+                reply = render_referral(self.settings.crisis_hotline)
+            return {
+                "crisis": data, "crisis_high": True, "reply": reply,
+                "segments": [Segment.text(reply)], "usage": {"mode": "crisis"},
+            }
+
+        guard = self.guardrails.inspect(text)
+        guard_data = guard.to_dict()
+        if guard.blocked:
+            self.guardrails.audit(state.get("session_key", ""), guard)
+            return {
+                "crisis": data, "crisis_high": False, "guardrail": guard_data,
+                "reply": REFUSAL_REPLY, "segments": [Segment.text(REFUSAL_REPLY)],
+                "usage": {"mode": "guardrail"},
+            }
+        return {"crisis": data, "crisis_high": False, "guardrail": guard_data}
+
     async def _prepare(self, state: TurnState) -> dict[str, Any]:
-        system_text = self.settings.system_prompt
+        system_text = f"{self.settings.system_prompt}\n\n{SAFETY_BOUNDARIES}"
         if self.context_provider is not None:
             try:
                 extra = await self.context_provider(
@@ -101,7 +152,11 @@ class Orchestrator:
             return {"reply": "", "error": str(exc), "usage": {"mode": "error"}}
 
     async def _segment(self, state: TurnState) -> dict[str, Any]:
-        return {"segments": split_segments(state.get("reply", ""), self.settings.sentence_delimiters)}
+        safe_reply = self.guardrails.sanitize_output(state.get("reply", ""))
+        return {
+            "reply": safe_reply,
+            "segments": split_segments(safe_reply, self.settings.sentence_delimiters),
+        }
 
     async def run_turn(
         self,
@@ -145,6 +200,7 @@ class Orchestrator:
                 "tokens": int(usage.get("total_tokens") or 0),
                 "reply_chars": len(final.get("reply", "")),
                 "segments": len(final.get("segments", [])),
+                "crisis_level": (final.get("crisis") or {}).get("level", "none"),
             }, status="error" if final.get("error") else "ok")
             if self.tracer.exporter:
                 asyncio.create_task(self.tracer.flush(trace_id))

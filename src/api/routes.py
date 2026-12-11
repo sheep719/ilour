@@ -7,10 +7,11 @@ import time
 from collections import deque
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from src.config import Settings
+from src.observability import redact
 from src.persona.card import PersonaCard, with_worldbook_entries
 from src.security.rbac import Role, permission_table
 
@@ -20,7 +21,11 @@ _log_ring: deque[str] = deque(maxlen=MAX_LOGS)
 
 class RingHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
-        _log_ring.append(self.format(record))
+        try:
+            message = self.format(record)
+        except Exception:
+            message = record.getMessage()
+        _log_ring.append(redact(message, 1000))
 
 
 _ring_handler = RingHandler(level=logging.INFO)
@@ -87,6 +92,28 @@ def build_control_router(state: Any) -> APIRouter:
     @router.get("/api/logs")
     async def get_logs() -> list[str]:
         return list(_log_ring)
+
+    # --- M13 privacy (S6.4) -------------------------------------------------
+    @router.get("/api/privacy/export")
+    async def privacy_export(user_id: str, tenant_id: str = "default") -> dict[str, Any]:
+        return state.privacy.export(user_id, tenant_id)
+
+    @router.post("/api/privacy/delete")
+    async def privacy_delete(payload: dict[str, Any]) -> dict[str, Any]:
+        user_id = str(payload.get("user_id", "")).strip()
+        if not user_id:
+            raise HTTPException(400, "缺少 user_id")
+        counts = state.privacy.erase(user_id, str(payload.get("tenant_id", "default")))
+        return {"user_id": user_id, "deleted": counts}
+
+    @router.post("/api/privacy/retention")
+    async def privacy_retention() -> dict[str, Any]:
+        return state.privacy.enforce_retention()
+
+    # --- S6.5 rate-limit status --------------------------------------------
+    @router.get("/api/ratelimit/status")
+    async def ratelimit_status() -> dict[str, Any]:
+        return state.limiter.snapshot()
 
     # --- M16 observability --------------------------------------------------
     @router.get("/api/traces")
@@ -216,8 +243,18 @@ def build_control_router(state: Any) -> APIRouter:
         }
 
     @router.get("/api/audit")
-    async def audit(limit: int = 50) -> list[dict[str, Any]]:
-        return state.repo.list_audit(min(max(limit, 1), 200))
+    async def audit(
+        limit: int = 50,
+        x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    ) -> list[dict[str, Any]]:
+        rows = state.repo.list_audit(min(max(limit, 1), 200))
+        user_id = str(x_user_id or "")
+        privileged = bool(user_id) and state.access.directory.can(user_id, "audit.read")
+        if not privileged:
+            # Crisis events are restricted to administrators (S6.2).
+            rows = [row for row in rows
+                    if not str(row.get("action", "")).startswith("crisis.")]
+        return rows
 
     @router.get("/api/users")
     async def list_users() -> list[dict[str, Any]]:

@@ -18,6 +18,7 @@ from typing import Awaitable, Callable
 from src.config import Settings, get_settings
 from src.models.message import OutboundMessage, Segment
 from src.storage.repository import Repository
+from src.security.ratelimit import RateLimiter
 from src.memory.l1_l2 import WorkingMemory, EpisodicLog
 
 # handler(session_key, merged_text, history) -> segments to send
@@ -41,11 +42,13 @@ class SessionManager:
         settings: Settings | None = None,
         max_pending: int = 50,
         repository: Repository | None = None,
+        limiter: RateLimiter | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.handler = handler
         self.max_pending = max_pending
         self.repo = repository
+        self.limiter = limiter
         self.working_memory = WorkingMemory(capacity=8)
         self.episodic_log = EpisodicLog(repository) if repository is not None else None
         self._sessions: dict[str, Session] = {}
@@ -77,6 +80,15 @@ class SessionManager:
         if text == self.settings.stop_word:
             await self.force_stop(key)
             return
+        if self.limiter is not None:
+            parts = key.split("::")
+            user_id = parts[2] if len(parts) >= 3 else "default"
+            tenant = parts[0] if len(parts) >= 3 else "default"
+            results = self.limiter.check(user_id, tenant)
+            if not all(r.allowed for r in results):
+                scope = next((r.scope for r in results if not r.allowed), "global")
+                logging.getLogger(__name__).warning("rate limited submit: scope=%s key=%s", scope, key)
+                return  # silently drop; never reach the LLM
         session = self.get(key)
         if len(session.pending) >= self.max_pending:
             # Drop oldest to cap memory for a single user.

@@ -80,6 +80,24 @@ class Settings(BaseSettings):
     stop_word: str = "/stop"
     sentence_delimiters: str = "$"
 
+    # M13 crisis intervention (S6.1-S6.2). Rules + local classifier are always
+    # on; optional LLM review re-checks only LOW/MEDIUM assessments.
+    crisis_llm_review: bool = False
+    crisis_hotline: str = (
+        "全国 24 小时心理援助热线 12356；北京心理危机研究与干预中心 010-82951332"
+    )
+    crisis_notify_admin: bool = False
+    crisis_admin_webhook: str = ""  # optional, may embed a token -> secret field
+
+    # M13 privacy (S6.4): conversation retention window in days.
+    privacy_days: int = 90
+
+    # S6.5 rate limits (requests per window).
+    ratelimit_per_user: int = 30
+    ratelimit_per_tenant: int = 200
+    ratelimit_global: int = 1000
+    ratelimit_window: float = 60.0
+
     data_dir: str = "./data"
     db_path: str = "./data/ilour.db"
     system_prompt: str = (
@@ -106,7 +124,7 @@ class Settings(BaseSettings):
 
     SECRET_FIELDS: ClassVar[frozenset[str]] = frozenset({
         "llm_api_key", "asr_key", "tts_key", "vision_key", "imagegen_key",
-        "generic_adapter_secret", "update_hmac_key",
+        "generic_adapter_secret", "update_hmac_key", "crisis_admin_webhook",
     })
 
     update_hmac_key: str = ""

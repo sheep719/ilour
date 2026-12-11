@@ -52,4 +52,6 @@ async def test_no_context_provider_keeps_phase1_behavior():
     gw = CapturingGateway()
     orch = Orchestrator(gateway=gw, settings=Settings())
     await orch.run_turn("你好")
-    assert gw.messages[0]["content"] == Settings().system_prompt
+    # S6.3 appends a safety boundary after the base persona prompt.
+    assert gw.messages[0]["content"].startswith(Settings().system_prompt)
+    assert "安全边界" in gw.messages[0]["content"]
