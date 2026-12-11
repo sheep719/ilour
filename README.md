@@ -12,7 +12,7 @@
 
 ## 技术栈
 
-FastAPI · LangGraph · PostgreSQL · Qdrant · Redis · Mem0 · Vue3/Vite · SenseVoice/CosyVoice · Qwen3-VL/vLLM · Langfuse · promptfoo。
+FastAPI · LangGraph · SQLite（仓储接口可替换）· Qdrant（可选）· Mem0（可选）· 无构建前端控制台 · OpenAI 兼容云 API / 本地 vLLM · Fernet 密钥环 · 结构化日志与 OTLP · YAML 评测回归集。
 
 ## 目录
 
@@ -32,7 +32,7 @@ cp .env.example .env
 docker compose up --build
 # 或本机运行
 python -m venv .venv && .venv/Scripts/python.exe -m pip install -r requirements.txt
-python -m src.main serve
+uvicorn src.api.app:app --host 0.0.0.0 --port 8000
 ```
 
 打开 `http://127.0.0.1:8000` 进入控制台。

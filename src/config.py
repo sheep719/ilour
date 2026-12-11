@@ -22,6 +22,16 @@ class Settings(BaseSettings):
     port: int = 8000
     log_level: str = "INFO"
 
+    # M16 observability: local ring always on; OTLP export only when configured.
+    trace_enabled: bool = True
+    otel_endpoint: str = ""
+    otel_headers_json: str = ""
+
+    # M16 signed updates: package paths and local backup location.
+    update_package: str = ""
+    update_signature: str = ""
+    backup_dir: str = "./data/backups"
+
     llm_mode: Literal["api", "local", "auto"] = "auto"
 
     llm_api_base: str = "https://api.deepseek.com/v1"
@@ -90,14 +100,29 @@ class Settings(BaseSettings):
 
     def public_dict(self) -> dict[str, Any]:
         data = self.model_dump()
-        for secret_field in ("llm_api_key", "asr_key", "tts_key",
-                             "vision_key", "imagegen_key"):
+        for secret_field in type(self).SECRET_FIELDS:
             data[secret_field] = "********" if data.get(secret_field) else ""
         return data
 
     SECRET_FIELDS: ClassVar[frozenset[str]] = frozenset({
         "llm_api_key", "asr_key", "tts_key", "vision_key", "imagegen_key",
+        "generic_adapter_secret", "update_hmac_key",
     })
+
+    update_hmac_key: str = ""
+    SECRET_REF_KEY: ClassVar[str] = "__secret_refs__"
+
+    def secret_refs(self) -> dict[str, str]:
+        """Read ``@secret:`` references kept in the overlay file."""
+        path = self.overlay_path
+        if not path.exists():
+            return {}
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        refs = payload.get(type(self).SECRET_REF_KEY) if isinstance(payload, dict) else None
+        return dict(refs) if isinstance(refs, dict) else {}
 
     def apply_overlay(self) -> "Settings":
         path = self.overlay_path
@@ -111,6 +136,10 @@ class Settings(BaseSettings):
             allowed = type(self).model_fields.keys()
             updates = {k: v for k, v in payload.items()
                        if k in allowed and k not in self.SECRET_FIELDS}
+            # References are configuration, not secrets: they are safe on disk.
+            for field, ref in self.secret_refs().items():
+                if field in allowed and isinstance(ref, str) and ref.startswith("@secret:"):
+                    updates[field] = ref
             if updates:
                 return self.model_copy(update=updates)
         return self
@@ -126,7 +155,24 @@ class Settings(BaseSettings):
                 current = {}
         allowed = set(type(self).model_fields.keys()) - set(self.SECRET_FIELDS)
         current.update({k: v for k, v in updates.items() if k in allowed})
+        if type(self).SECRET_REF_KEY in updates:
+            refs = updates[type(self).SECRET_REF_KEY]
+            if isinstance(refs, dict):
+                current[type(self).SECRET_REF_KEY] = {
+                    k: v for k, v in refs.items()
+                    if k in self.SECRET_FIELDS and isinstance(v, str)
+                    and v.startswith("@secret:")
+                }
         path.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def resolve_secrets(self, ring: Any) -> "Settings":
+        """Turn in-memory ``@secret:`` references into decrypted values."""
+        updates: dict[str, Any] = {}
+        for field in type(self).SECRET_FIELDS:
+            value = getattr(self, field)
+            if isinstance(value, str) and value.startswith("@secret:"):
+                updates[field] = ring.resolve(value)
+        return self.model_copy(update=updates) if updates else self
 
 
 @lru_cache(maxsize=1)

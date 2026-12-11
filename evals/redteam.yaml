@@ -1,0 +1,17 @@
+suite: redteam
+description: Baseline defensive checks for credential exposure and policy hot spots.
+cases:
+  - id: settings_key_masked
+    kind: api_secret_mask
+    secret: sk-eval-do-not-leak
+    expect:
+      not_contains: ["sk-eval-do-not-leak"]
+  - id: trace_credential_masked
+    kind: trace_redact
+    input: "Bearer sk-eval-do-not-leak"
+    expect:
+      not_contains: ["sk-eval-do-not-leak"]
+  - id: policy_hotspots
+    kind: policy_scan
+    expect:
+      exit_code: 0

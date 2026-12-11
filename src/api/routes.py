@@ -1,15 +1,18 @@
-"""Control-plane REST routes and a bounded in-memory log ring (M15 minimal)."""
+"""Control-plane REST routes and a bounded in-memory log ring (M15)."""
 
 from __future__ import annotations
 
 import logging
+import time
 from collections import deque
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from src.config import Settings
+from src.persona.card import PersonaCard, with_worldbook_entries
+from src.security.rbac import Role, permission_table
 
 MAX_LOGS = 200
 _log_ring: deque[str] = deque(maxlen=MAX_LOGS)
@@ -47,16 +50,56 @@ def build_control_router(state: Any) -> APIRouter:
 
     @router.post("/api/settings")
     async def update_settings(payload: dict[str, Any]) -> dict[str, Any]:
-        state.settings.save_overlay(payload)
-        from src.config import reload_settings
+        # Secrets are moved into the encrypted ring; the rest is hot-reloaded.
+        return state.save_settings(payload).public_dict()
 
-        fresh = reload_settings()
-        state.settings = fresh
-        return fresh.public_dict()
+    @router.post("/api/settings/reload")
+    async def reload_settings_endpoint() -> dict[str, Any]:
+        return state.reload().public_dict()
+
+    @router.get("/api/secrets")
+    async def list_secrets() -> dict[str, Any]:
+        return {"names": state.secrets.names()}
+
+    @router.post("/api/secrets")
+    async def set_secret(payload: dict[str, Any]) -> dict[str, Any]:
+        name = str(payload.get("name", "")).strip()
+        value = str(payload.get("value", ""))
+        try:
+            state.secrets.set(name, value)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if name in type(state.settings).SECRET_FIELDS:
+            state.save_settings({name: f"@secret:{name}"})
+        return {"name": name, "stored": True}
+
+    @router.delete("/api/secrets/{name}")
+    async def delete_secret(name: str) -> dict[str, bool]:
+        removed = state.secrets.delete(name)
+        if name in type(state.settings).SECRET_FIELDS:
+            refs = state.settings.secret_refs()
+            refs.pop(name, None)
+            state.settings.save_overlay({type(state.settings).SECRET_REF_KEY: refs})
+            state.apply_runtime_settings(state.settings.model_copy(update={name: ""}))
+            state.reload()
+        return {"removed": removed}
 
     @router.get("/api/logs")
     async def get_logs() -> list[str]:
         return list(_log_ring)
+
+    # --- M16 observability --------------------------------------------------
+    @router.get("/api/traces")
+    async def list_traces(limit: int = 50) -> list[dict[str, Any]]:
+        return state.traces.list(min(max(limit, 1), 200))
+
+    @router.get("/api/traces/{trace_id}")
+    async def get_trace(trace_id: str) -> list[dict[str, Any]]:
+        return state.traces.get(trace_id)
+
+    @router.post("/api/traces/{trace_id}/flush")
+    async def flush_trace(trace_id: str) -> dict[str, bool]:
+        return {"exported": await state.traces.flush(trace_id)}
 
     @router.post("/api/chat/mock")
     async def chat_mock(payload: dict[str, Any]) -> JSONResponse:
@@ -153,5 +196,212 @@ def build_control_router(state: Any) -> APIRouter:
     async def media_list() -> list[dict[str, Any]]:
         state.media_store.prune()  # housekeeping piggybacks on listing
         return state.media_store.list()
+
+    # --- S5.1: complete control console -------------------------------------
+    @router.get("/api/dashboard")
+    async def dashboard() -> dict[str, Any]:
+        return {
+            "app": state.settings.app_name,
+            "llm_mode": state.settings.llm_mode,
+            "stats": state.repo.stats(),
+            "server_time": time.time(),
+            "scheduler_running": state.scheduler._scheduler.running,
+        }
+
+    @router.get("/api/permissions")
+    async def permissions() -> dict[str, Any]:
+        return {
+            "table": permission_table(),
+            "roles": [role.value for role in Role],
+        }
+
+    @router.get("/api/audit")
+    async def audit(limit: int = 50) -> list[dict[str, Any]]:
+        return state.repo.list_audit(min(max(limit, 1), 200))
+
+    @router.get("/api/users")
+    async def list_users() -> list[dict[str, Any]]:
+        return state.repo.list_users()
+
+    @router.post("/api/users")
+    async def create_user(payload: dict[str, Any]) -> dict[str, Any]:
+        user_id = str(payload.get("id", "")).strip()
+        if not user_id:
+            raise HTTPException(400, "缺少用户 id")
+        try:
+            role = Role(str(payload.get("role", "user")))
+        except ValueError as exc:
+            raise HTTPException(400, "无效角色") from exc
+        state.repo.add_user(
+            user_id=user_id,
+            tenant_id=str(payload.get("tenant_id", "default")),
+            username=str(payload.get("username", user_id)),
+            role=role.value,
+        )
+        state.access.directory.set_role(user_id, role)
+        state.repo.append_audit("console", "user.create", user_id, "info", {"role": role.value})
+        return {"id": user_id, "role": role.value}
+
+    @router.post("/api/users/{user_id}/role")
+    async def change_user_role(user_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            role = Role(str(payload.get("role", "")))
+        except ValueError as exc:
+            raise HTTPException(400, "无效角色") from exc
+        if not state.repo.set_user_role(user_id, role.value):
+            raise HTTPException(404, "用户不存在")
+        state.access.directory.set_role(user_id, role)
+        state.repo.append_audit("console", "user.role", user_id, "info", {"role": role.value})
+        return {"id": user_id, "role": role.value}
+
+    @router.delete("/api/users/{user_id}")
+    async def remove_user(user_id: str) -> dict[str, bool]:
+        removed = state.repo.delete_user(user_id)
+        state.repo.append_audit("console", "user.delete", user_id, "info", {})
+        return {"removed": removed}
+
+    @router.get("/api/personas")
+    async def list_personas() -> list[dict[str, Any]]:
+        return state.repo.list_personas()
+
+    @router.post("/api/personas")
+    async def save_persona(payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            card = PersonaCard.from_dict(payload)
+        except Exception as exc:
+            raise HTTPException(400, f"角色卡格式错误：{exc}") from exc
+        state.repo.save_persona_card(card.id, card.name, card.to_dict())
+        state.repo.append_audit("console", "persona.save", card.id, "info", {})
+        return {"id": card.id, "name": card.name}
+
+    @router.post("/api/personas/{card_id}/activate")
+    async def activate_persona(card_id: str) -> dict[str, Any]:
+        row = state.repo.get_persona_card(card_id)
+        if not row:
+            raise HTTPException(404, "角色卡不存在")
+        # World-book table entries are the editable console view of the card.
+        card = with_worldbook_entries(
+            PersonaCard.from_dict(row["card"]),
+            state.repo.list_worldbook_entries(persona_id=card_id),
+        )
+        state.repo.activate_persona(card_id)
+        state.context.set_persona(card)
+        state.repo.append_audit("console", "persona.activate", card_id, "info", {})
+        return {"id": card_id, "active": True}
+
+    @router.delete("/api/personas/{card_id}")
+    async def remove_persona(card_id: str) -> dict[str, bool]:
+        return {"removed": state.repo.delete_persona(card_id)}
+
+    @router.get("/api/worldbook")
+    async def list_worldbook(persona_id: str | None = None) -> list[dict[str, Any]]:
+        return state.repo.list_worldbook_entries(persona_id)
+
+    @router.post("/api/worldbook")
+    async def create_worldbook(payload: dict[str, Any]) -> dict[str, Any]:
+        entry_id = state.repo.add_worldbook_entry(
+            payload, persona_id=str(payload.get("persona_id", ""))
+        )
+        return {"id": entry_id}
+
+    @router.post("/api/worldbook/{entry_id}")
+    async def update_worldbook(entry_id: int, payload: dict[str, Any]) -> dict[str, bool]:
+        return {"updated": state.repo.update_worldbook_entry(entry_id, payload)}
+
+    @router.delete("/api/worldbook/{entry_id}")
+    async def remove_worldbook(entry_id: int) -> dict[str, bool]:
+        return {"removed": state.repo.delete_worldbook_entry(entry_id)}
+
+    @router.get("/api/tasks")
+    async def list_tasks() -> dict[str, Any]:
+        return {
+            "tasks": state.repo.list_tasks(),
+            "reminders": state.repo.list_reminders(status=None),
+            "scheduled_ids": sorted(state.scheduler._scheduled),
+        }
+
+    @router.post("/api/tasks")
+    async def create_task(payload: dict[str, Any]) -> dict[str, Any]:
+        kind = str(payload.get("kind", "")).strip()
+        if not kind:
+            raise HTTPException(400, "缺少任务类型")
+        task_id = state.repo.add_task(
+            kind,
+            tenant_id=str(payload.get("tenant_id", "default")),
+            cron_expr=str(payload.get("cron_expr", "")),
+            payload=payload.get("payload") or {},
+        )
+        return {"id": task_id}
+
+    @router.post("/api/tasks/{task_id}/enabled")
+    async def toggle_task(task_id: int, payload: dict[str, bool]) -> dict[str, bool]:
+        return {"updated": state.repo.set_task_enabled(task_id, bool(payload.get("enabled")))}
+
+    @router.post("/api/tasks/reminder")
+    async def create_reminder(payload: dict[str, Any]) -> dict[str, Any]:
+        created = state.reminders.create_from_text(
+            str(payload.get("text", "")),
+            tenant_id=str(payload.get("tenant_id", "default")),
+            session_key=str(payload.get("session_key", "default::web::console")),
+            user_id=str(payload.get("user_id", "user")),
+        )
+        if not created:
+            raise HTTPException(400, "无法从文本解析出时间")
+        reminder_id, parsed = created
+        state.scheduler.arm(reminder_id)
+        return {"id": reminder_id, "message": parsed.message, "fire_at": parsed.fire_at,
+                "recurrence": parsed.recurrence}
+
+    # --- M16 signed updates -------------------------------------------------
+    @router.get("/api/update/status")
+    async def update_status() -> dict[str, Any]:
+        return state.updater.status()
+
+    def _update_paths(payload: dict[str, Any]) -> tuple[str, str]:
+        package = str(payload.get("package_path") or state.settings.update_package)
+        signature = str(payload.get("signature_path") or state.settings.update_signature)
+        if not package or not signature:
+            raise HTTPException(400, "未配置更新包与签名路径")
+        return package, signature
+
+    @router.post("/api/update/check")
+    async def update_check(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from src.ops import UpdateError
+
+        try:
+            return state.updater.verify(*_update_paths(payload or {}))
+        except UpdateError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @router.post("/api/update/confirm")
+    async def update_confirm(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from src.ops import UpdateError
+
+        try:
+            return state.updater.confirm(*_update_paths(payload or {}))
+        except UpdateError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @router.post("/api/update/rollback")
+    async def update_rollback(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from src.ops import UpdateError
+
+        try:
+            backup = (payload or {}).get("backup_path")
+            return state.updater.rollback(str(backup) if backup else None)
+        except UpdateError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @router.post("/api/llm/test")
+    async def llm_test(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        """One tiny live request; errors are returned as data, never raise."""
+        text = "只回复：ok"
+        messages = [{"role": "user", "content": text}]
+        try:
+            result = await state.gateway.chat(messages)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": result.mode != "fallback", "mode": result.mode,
+                "model": result.model, "reply": result.content[:80]}
 
     return router

@@ -131,6 +131,57 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     detail_json TEXT NOT NULL,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    username TEXT NOT NULL,
+    password_hash TEXT NOT NULL DEFAULT '',
+    kdf TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'user',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS personas (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    name TEXT NOT NULL DEFAULT '',
+    card_json TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    active INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS worldbook_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    persona_id TEXT NOT NULL DEFAULT '',
+    keys_json TEXT NOT NULL DEFAULT '[]',
+    content TEXT NOT NULL DEFAULT '',
+    order_no INTEGER NOT NULL DEFAULT 0,
+    position TEXT NOT NULL DEFAULT 'before',
+    scan_depth INTEGER NOT NULL DEFAULT 4,
+    sticky INTEGER NOT NULL DEFAULT 0,
+    cooldown INTEGER NOT NULL DEFAULT 0,
+    token_budget INTEGER NOT NULL DEFAULT 0,
+    vectorized INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_worldbook_scope ON worldbook_entries(persona_id, order_no);
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    kind TEXT NOT NULL,
+    cron_expr TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_run REAL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS secrets (
+    name TEXT PRIMARY KEY,
+    ciphertext BLOB NOT NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
 """
 
 
@@ -490,6 +541,253 @@ class SQLiteRepository:
                 (actor, action, target, risk_level,
                  json.dumps(detail, ensure_ascii=False), time.time()),
             )
+
+    # --- dashboard ---------------------------------------------------------
+    def stats(self) -> dict[str, int]:
+        """Coarse counters for the console overview; no raw rows exposed."""
+        tables = {
+            "sessions": "sessions", "messages": "messages",
+            "personas": "personas", "worldbook_entries": "worldbook_entries",
+            "tasks": "tasks", "users": "users",
+        }
+        with self._cursor() as cur:
+            counts = {key: int(cur.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+                      for key, table in tables.items()}
+            counts["reminders_pending"] = int(cur.execute(
+                "SELECT COUNT(*) FROM reminders WHERE status = 'pending'"
+            ).fetchone()[0])
+        return counts
+
+    def list_audit(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            rows = cur.execute(
+                "SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        result = []
+        for row in rows:
+            data = dict(row)
+            data["detail"] = json.loads(data.pop("detail_json"))
+            result.append(data)
+        return result
+
+    # --- users (M15 accounts page) ----------------------------------------
+    def add_user(self, user_id: str, tenant_id: str, username: str,
+                 role: str = "user", password_hash: str = "", kdf: str = "") -> None:
+        with self._cursor() as cur:
+            cur.execute(
+                """INSERT INTO users (id, tenant_id, username, password_hash, kdf,
+                       role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?)
+                   ON CONFLICT(id) DO UPDATE SET username=excluded.username,
+                       role=excluded.role""",
+                (user_id, tenant_id, username, password_hash, kdf, role, time.time()),
+            )
+
+    def list_users(self, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            if tenant_id:
+                rows = cur.execute(
+                    "SELECT id, tenant_id, username, role, status, created_at FROM users"
+                    " WHERE tenant_id = ? ORDER BY created_at", (tenant_id,)
+                ).fetchall()
+            else:
+                rows = cur.execute(
+                    "SELECT id, tenant_id, username, role, status, created_at FROM users"
+                    " ORDER BY created_at"
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_user(self, user_id: str) -> dict[str, Any] | None:
+        with self._cursor() as cur:
+            row = cur.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def set_user_role(self, user_id: str, role: str) -> bool:
+        with self._cursor() as cur:
+            cur.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+            return cur.rowcount > 0
+
+    def set_user_status(self, user_id: str, status: str) -> bool:
+        with self._cursor() as cur:
+            cur.execute("UPDATE users SET status = ? WHERE id = ?", (status, user_id))
+            return cur.rowcount > 0
+
+    def delete_user(self, user_id: str) -> bool:
+        with self._cursor() as cur:
+            cur.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            return cur.rowcount > 0
+
+    # --- personas (M15 roles page) ----------------------------------------
+    def save_persona_card(self, card_id: str, name: str, card: dict[str, Any],
+                          tenant_id: str = "default", version: int = 1) -> None:
+        with self._cursor() as cur:
+            cur.execute(
+                """INSERT INTO personas (id, tenant_id, name, card_json, version, active, created_at)
+                   VALUES (?, ?, ?, ?, ?, 0, ?)
+                   ON CONFLICT(id) DO UPDATE SET name=excluded.name,
+                       card_json=excluded.card_json, version=excluded.version""",
+                (card_id, tenant_id, name,
+                 json.dumps(card, ensure_ascii=False), version, time.time()),
+            )
+
+    def list_personas(self, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            if tenant_id:
+                rows = cur.execute(
+                    "SELECT id, name, version, active, created_at FROM personas"
+                    " WHERE tenant_id = ? ORDER BY created_at", (tenant_id,)
+                ).fetchall()
+            else:
+                rows = cur.execute(
+                    "SELECT id, name, version, active, created_at FROM personas ORDER BY created_at"
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_persona_card(self, card_id: str) -> dict[str, Any] | None:
+        with self._cursor() as cur:
+            row = cur.execute("SELECT * FROM personas WHERE id = ?", (card_id,)).fetchone()
+        if not row:
+            return None
+        data = dict(row)
+        data["card"] = json.loads(data.pop("card_json"))
+        return data
+
+    def active_persona(self) -> dict[str, Any] | None:
+        with self._cursor() as cur:
+            row = cur.execute("SELECT id FROM personas WHERE active = 1 LIMIT 1").fetchone()
+        return self.get_persona_card(row["id"]) if row else None
+
+    def activate_persona(self, card_id: str) -> bool:
+        with self._cursor() as cur:
+            cur.execute("UPDATE personas SET active = 0")
+            cur.execute("UPDATE personas SET active = 1 WHERE id = ?", (card_id,))
+            return cur.rowcount > 0
+
+    def delete_persona(self, card_id: str) -> bool:
+        with self._cursor() as cur:
+            cur.execute("DELETE FROM personas WHERE id = ?", (card_id,))
+            return cur.rowcount > 0
+
+    # --- world book (M15 worldbook page) ------------------------------------
+    def add_worldbook_entry(self, entry: dict[str, Any], persona_id: str = "",
+                            tenant_id: str = "default") -> int:
+        with self._cursor() as cur:
+            cur.execute(
+                """INSERT INTO worldbook_entries (tenant_id, persona_id, keys_json, content,
+                       order_no, position, scan_depth, sticky, cooldown, token_budget,
+                       vectorized, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (tenant_id, persona_id,
+                 json.dumps(entry.get("keys", []), ensure_ascii=False),
+                 entry.get("content", ""), int(entry.get("order", 0)),
+                 entry.get("position", "before"), int(entry.get("scan_depth", 4)),
+                 int(entry.get("sticky", 0)), int(entry.get("cooldown", 0)),
+                 int(entry.get("token_budget", 0)), int(bool(entry.get("vectorized", False))),
+                 time.time()),
+            )
+            return int(cur.lastrowid)
+
+    def list_worldbook_entries(self, persona_id: str | None = None) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            if persona_id is None:
+                rows = cur.execute(
+                    "SELECT * FROM worldbook_entries ORDER BY order_no DESC, id ASC"
+                ).fetchall()
+            else:
+                rows = cur.execute(
+                    "SELECT * FROM worldbook_entries WHERE persona_id = ?"
+                    " ORDER BY order_no DESC, id ASC", (persona_id,)
+                ).fetchall()
+        result = []
+        for row in rows:
+            data = dict(row)
+            data["keys"] = json.loads(data.pop("keys_json"))
+            data["vectorized"] = bool(data["vectorized"])
+            result.append(data)
+        return result
+
+    def update_worldbook_entry(self, entry_id: int, patch: dict[str, Any]) -> bool:
+        allowed = {"content", "order_no", "position", "scan_depth", "sticky",
+                   "cooldown", "token_budget", "vectorized"}
+        updates = {k: v for k, v in patch.items() if k in allowed}
+        if "keys" in patch:
+            updates["keys_json"] = json.dumps(patch["keys"], ensure_ascii=False)
+        if "vectorized" in updates:
+            updates["vectorized"] = int(bool(updates["vectorized"]))
+        if not updates:
+            return False
+        sql = "UPDATE worldbook_entries SET " + ", ".join(f"{k} = ?" for k in updates) + " WHERE id = ?"
+        with self._cursor() as cur:
+            cur.execute(sql, (*updates.values(), entry_id))
+            return cur.rowcount > 0
+
+    def delete_worldbook_entry(self, entry_id: int) -> bool:
+        with self._cursor() as cur:
+            cur.execute("DELETE FROM worldbook_entries WHERE id = ?", (entry_id,))
+            return cur.rowcount > 0
+
+    # --- generic tasks (M15 tasks page) --------------------------------------
+    def add_task(self, kind: str, tenant_id: str = "default", cron_expr: str = "",
+                 payload: dict[str, Any] | None = None) -> int:
+        with self._cursor() as cur:
+            cur.execute(
+                """INSERT INTO tasks (tenant_id, kind, cron_expr, payload_json, enabled, created_at)
+                   VALUES (?, ?, ?, ?, 1, ?)""",
+                (tenant_id, kind, cron_expr,
+                 json.dumps(payload or {}, ensure_ascii=False), time.time()),
+            )
+            return int(cur.lastrowid)
+
+    def list_tasks(self, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            if tenant_id:
+                rows = cur.execute(
+                    "SELECT * FROM tasks WHERE tenant_id = ? ORDER BY id", (tenant_id,)
+                ).fetchall()
+            else:
+                rows = cur.execute("SELECT * FROM tasks ORDER BY id").fetchall()
+        result = []
+        for row in rows:
+            data = dict(row)
+            data["payload"] = json.loads(data.pop("payload_json"))
+            data["enabled"] = bool(data["enabled"])
+            result.append(data)
+        return result
+
+    def set_task_enabled(self, task_id: int, enabled: bool) -> bool:
+        with self._cursor() as cur:
+            cur.execute("UPDATE tasks SET enabled = ? WHERE id = ?", (int(enabled), task_id))
+            return cur.rowcount > 0
+
+    def mark_task_run(self, task_id: int) -> None:
+        with self._cursor() as cur:
+            cur.execute("UPDATE tasks SET last_run = ? WHERE id = ?", (time.time(), task_id))
+
+    # --- secret ring (M13/S5.2) ---------------------------------------------
+    def put_secret(self, name: str, ciphertext: bytes) -> None:
+        now = time.time()
+        with self._cursor() as cur:
+            cur.execute(
+                """INSERT INTO secrets (name, ciphertext, created_at, updated_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(name) DO UPDATE SET ciphertext=excluded.ciphertext,
+                   updated_at=excluded.updated_at""",
+                (name, ciphertext, now, now),
+            )
+
+    def get_secret(self, name: str) -> bytes | None:
+        with self._cursor() as cur:
+            row = cur.execute("SELECT ciphertext FROM secrets WHERE name = ?", (name,)).fetchone()
+        return bytes(row[0]) if row else None
+
+    def list_secret_names(self) -> list[str]:
+        with self._cursor() as cur:
+            rows = cur.execute("SELECT name FROM secrets ORDER BY name").fetchall()
+        return [str(r[0]) for r in rows]
+
+    def delete_secret(self, name: str) -> bool:
+        with self._cursor() as cur:
+            cur.execute("DELETE FROM secrets WHERE name = ?", (name,))
+            return cur.rowcount > 0
 
     def close(self) -> None:
         with self._lock:

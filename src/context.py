@@ -26,6 +26,12 @@ class ContextAssembler:
         self.book_state = book_state or BookState()
         self.worldbook = WorldBook.from_card(persona) if persona else None
 
+    def set_persona(self, persona: PersonaCard | None) -> None:
+        """Hot-swap persona and its world book without rebuilding the app."""
+        self.persona = persona
+        self.worldbook = WorldBook.from_card(persona) if persona else None
+        self.book_state = BookState()
+
     async def __call__(self, session_key: str, user_text: str,
                        history: list[dict[str, str]]) -> str:
         parts: list[str] = []

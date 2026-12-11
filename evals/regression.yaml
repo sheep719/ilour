@@ -1,0 +1,26 @@
+suite: regression
+description: Deterministic dialogue regressions; replies are canned, no network or key required.
+cases:
+  - id: greeting_segments
+    kind: dialogue
+    reply: "你好呀$今天想聊点什么？"
+    expect:
+      contains: ["你好呀", "今天想聊点什么"]
+      segments: 2
+  - id: empty_reply
+    kind: dialogue
+    reply: ""
+    expect:
+      segments: 0
+  - id: long_form_single_segment
+    kind: dialogue
+    reply: "我在这里，慢慢说就好。"
+    expect:
+      contains: ["慢慢说"]
+      segments: 1
+  - id: control_char_split
+    kind: dialogue
+    reply: "第一段\x1e第二段"
+    expect:
+      contains: ["第一段", "第二段"]
+      segments: 2

@@ -77,9 +77,18 @@
 
 > Phase 4 验收记录（2026-12-10）：`pytest` 186 passed；合规 + attribution + compileall 通过。部署决策：全云 API（OpenAI 兼容协议），无本地模型；未配置的服务全部优雅降级；媒体文件有类型/大小/保留期三重治理；情绪词典补充"低落/沮丧/郁闷"等词。
 
-## Phase 5 控制面与运维 [未开始]
+## Phase 5 控制面与运维 [完成]
 
-S5.1 完整控制台 → S5.2 热重载与密钥 → S5.3 可观测 → S5.4 评测 CI → S5.5 更新回滚 → S5.6 部署验收
+| 步骤 | 任务 | 完成标志 |
+|---|---|---|
+| S5.1 | M15 完整控制台 | [完成] `src/static/index.html` 10 个视图 + `src/api/routes.py` 控制 API；`tests/test_phase5_console.py` 6 项测试 |
+| S5.2 | 热重载与密钥 | [完成] `src/security/secrets.py` Fernet + `@secret:` 引用；`AppState.save_settings/reload`；5 项测试 |
+| S5.3 | 可观测 | [完成] `src/observability/tracing.py` 结构化日志/追踪环/OTLP；编排器埋点；5 项测试 |
+| S5.4 | 评测 CI | [完成] `evals/*.yaml` + `tools/run_eval.py`，CI 新增评测步骤；7 个评测用例 + 3 项测试 |
+| S5.5 | 更新与回滚 | [完成] `src/ops/updater.py` HMAC 签名 + SHA256 + 白名单 + 备份回滚；`tools/build_update.py` / `tools/backup.py`；6 项测试 |
+| S5.6 | 部署验收 | [完成] 全量 pytest 234 passed；合规 + attribution + compileall + 评测套件通过；Docker 启动命令修复 |
+
+> Phase 5 验收记录（2026-12-11）：`pytest` 234 passed；`tools/check_policy.py`、`tools/check_attribution.py`、`compileall`、`tools/run_eval.py` 全过。密钥明文不落 overlay/数据库，配置热重载覆盖网关/编排器/会话/多模态/适配器；追踪可在控制台「调试」页查看 prompt 摘要、token 与耗时；更新包签名失败、摘要不符、路径穿越均被拒绝，失败自动回滚。
 
 ## Phase 6 安全加固与上线 [未开始]
 

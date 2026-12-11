@@ -2,20 +2,30 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
+import httpx
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.adapters.web import WebAdapter, build_chat_router
 from src.adapters.generic import GenericProtocolAdapter
-from src.config import Settings, get_settings
+from src.config import Settings, get_settings, reload_settings
+from src.persona.card import PersonaCard, with_worldbook_entries
 from src.core.session import SessionManager
 from src.llm.gateway import LLMGateway
 from src.models.message import Segment, OutboundMessage
 from src.orchestrator import Orchestrator
 from src.storage.repository import SQLiteRepository
+from src.reminder.scheduler import ReminderScheduler
+from src.reminder.store import ReminderStore
+from src.security.rbac import AccessControl
+from src.security.secrets import SecretRing
+from src.observability import OTLPExporter, TraceCollector, attach_structured_logging
+from src.ops import UpdateManager
 from src.memory.l3 import SemanticMemory
 from src.memory.l4 import LLMSummarizer, SummaryMemory
 from src.tools.search import DDGSBackend, NullBackend, SearchTool
@@ -42,10 +52,17 @@ class AppState:
         self.semantic = SemanticMemory(self.repo)
         self.summary = SummaryMemory(self.repo, LLMSummarizer(self.gateway))
         self.context = ContextAssembler(semantic=self.semantic, summary=self.summary)
+        attach_structured_logging()
+        exporter = (
+            OTLPExporter(self.settings.otel_endpoint, self.settings.otel_headers_json)
+            if self.settings.otel_endpoint else None
+        )
+        self.traces = TraceCollector(max_traces=200, exporter=exporter)
         self.orchestrator = Orchestrator(
             gateway=self.gateway,
             settings=self.settings,
             context_provider=self.context,
+            tracer=self.traces if self.settings.trace_enabled else None,
         )
         self.web_adapter = WebAdapter()
 
@@ -90,10 +107,119 @@ class AppState:
         self.generic_adapter.on_message(on_generic_message)
         self.sessions.add_sender(self.generic_adapter.send)
 
+        # S5.2 secret ring: encrypted values in SQLite, master key in data/.
+        self.secrets = SecretRing(
+            self.repo, Path(self.settings.data_dir) / ".secret.key"
+        )
+        self.apply_runtime_settings(self.settings.resolve_secrets(self.secrets))
+
+        # Activate the persona stored by the console, if any.
+        active = self.repo.active_persona()
+        if active:
+            card = with_worldbook_entries(
+                PersonaCard.from_dict(active["card"]),
+                self.repo.list_worldbook_entries(persona_id=active["id"]),
+            )
+            self.context.set_persona(card)
+
+        # M13 access control + M11 scheduler (S5.1 control plane wiring).
+        self.access = AccessControl()
+        self.reminders = ReminderStore(self.repo)
+
+        async def deliver_reminder(session_key: str, message: str) -> None:
+            chat_id = session_key.split("::")[-1] if "::" in session_key else session_key
+            await self.web_adapter.send(OutboundMessage.from_text(
+                message, session_key=session_key, chat_id=chat_id
+            ))
+
+        self.scheduler = ReminderScheduler(self.reminders, deliver_reminder)
+        self.updater = UpdateManager(
+            Path(__file__).resolve().parents[2], self.repo, self.secrets,
+            backup_dir=self.settings.backup_dir,
+        )
+
+    # --- hot reload (S5.2) -------------------------------------------------
+    def apply_runtime_settings(self, fresh: Settings) -> None:
+        """Point every long-lived component at the new settings object."""
+        self.settings = fresh
+        for component in (self.gateway, self.orchestrator, self.sessions,
+                          self.asr, self.tts, self.vision, self.imagegen):
+            component.settings = fresh
+        if self.gateway._client is not None:
+            try:
+                self.gateway._client.timeout = httpx.Timeout(fresh.request_timeout)
+            except Exception:
+                pass
+        try:
+            self.search = SearchTool([DDGSBackend(proxy=fresh.search_proxy)])
+        except RuntimeError:
+            self.search = SearchTool([NullBackend()])
+        self.generic_adapter.secret = fresh.generic_adapter_secret
+        self.generic_adapter.outbound_url = fresh.generic_outbound_url
+        self.generic_adapter.outbound_secret = fresh.generic_adapter_secret
+        self.media_store.max_bytes = fresh.media_max_bytes
+        self.media_store.retention_hours = fresh.media_retention_hours
+        if hasattr(self, "traces"):
+            self.traces.exporter = (
+                OTLPExporter(fresh.otel_endpoint, fresh.otel_headers_json)
+                if fresh.otel_endpoint else None
+            )
+
+    def load_settings(self) -> Settings:
+        return self.settings.apply_overlay().resolve_secrets(self.secrets)
+
+    def save_settings(self, updates: dict[str, Any]) -> Settings:
+        """Persist non-secret config and move secrets into the encrypted ring."""
+        refs = self.settings.secret_refs()
+        clean: dict[str, Any] = {}
+        for key, value in updates.items():
+            if key in Settings.SECRET_FIELDS:
+                text = str(value or "")
+                if text.startswith("@secret:"):
+                    refs[key] = text
+                elif text:
+                    self.secrets.set(key, text)
+                    refs[key] = f"@secret:{key}"
+                else:
+                    refs.pop(key, None)
+            else:
+                clean[key] = value
+        self.settings.save_overlay(clean)
+        self.settings.save_overlay({Settings.SECRET_REF_KEY: refs})
+        fresh = self.load_settings()
+        self.apply_runtime_settings(fresh)
+        return fresh
+
+    def reload(self) -> Settings:
+        """Reload config/persona from disk without recreating the app."""
+        reload_settings()
+        fresh = self.load_settings()
+        self.apply_runtime_settings(fresh)
+        active = self.repo.active_persona()
+        card = None
+        if active:
+            card = with_worldbook_entries(
+                PersonaCard.from_dict(active["card"]),
+                self.repo.list_worldbook_entries(persona_id=active["id"]),
+            )
+        self.context.set_persona(card)
+        return fresh
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start the persistent scheduler with the app, stop it on shutdown."""
+    state: AppState = app.state.ec
+    state.scheduler.start()
+    try:
+        yield
+    finally:
+        await state.scheduler.shutdown()
+
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     state = AppState(settings)
-    app = FastAPI(title=state.settings.app_name, version="0.1.0")
+    app = FastAPI(title=state.settings.app_name, version="0.1.0", lifespan=lifespan)
     app.state.ec = state
 
     # Chat WebSocket routes bound directly to the session manager.

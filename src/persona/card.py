@@ -55,6 +55,23 @@ class PersonaCard(BaseModel):
         return cls.model_validate(data)
 
 
+def with_worldbook_entries(card: PersonaCard, entries: list[dict[str, Any]]) -> PersonaCard:
+    """Merge editable world-book rows into a card for prompt assembly."""
+    if not entries:
+        return card
+    card.character_book = [
+        WorldBookEntry(
+            keys=e.get("keys", []), content=e.get("content", ""),
+            order=e.get("order_no", 0), position=e.get("position", "before"),
+            scan_depth=e.get("scan_depth", 4), sticky=e.get("sticky", 0),
+            cooldown=e.get("cooldown", 0), token_budget=e.get("token_budget", 0),
+            vectorized=e.get("vectorized", False),
+        )
+        for e in entries
+    ]
+    return card
+
+
 def save_persona(card: PersonaCard, directory: str | Path) -> Path:
     """Save a card as persona.json under ``directory``."""
     path = Path(directory)

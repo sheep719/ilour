@@ -33,3 +33,5 @@ jobs:
           python -m pip install -r requirements.txt
       - name: Run tests
         run: python -m pytest -q
+      - name: Regression and baseline defence suites
+        run: python tools/run_eval.py --suite all

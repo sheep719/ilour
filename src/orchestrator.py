@@ -7,6 +7,7 @@ changing callers (design 4.0). The graph only talks to module interfaces.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, TypedDict
 
 from langgraph.graph import END, StateGraph
@@ -16,6 +17,7 @@ from collections.abc import Awaitable, Callable
 from src.config import Settings, get_settings
 from src.llm.gateway import LLMGateway
 from src.models.message import Segment
+from src.observability.tracing import TraceCollector, redact, trace_id_var
 
 # Phase 2 context hook: (session_key, user_text, history) -> extra system text.
 ContextProvider = Callable[[str, str, list[dict[str, str]]], Awaitable[str]]
@@ -31,6 +33,7 @@ class TurnState(TypedDict, total=False):
     segments: list[Segment]
     error: str
     usage: dict[str, Any]
+    trace_id: str
 
 
 def split_segments(text: str, delimiters: str = "$") -> list[Segment]:
@@ -49,10 +52,12 @@ class Orchestrator:
         gateway: LLMGateway | None = None,
         settings: Settings | None = None,
         context_provider: ContextProvider | None = None,
+        tracer: TraceCollector | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.gateway = gateway or LLMGateway(settings=self.settings)
         self.context_provider = context_provider
+        self.tracer = tracer
         self.graph = self._build_graph()
 
     def _build_graph(self):
@@ -110,4 +115,37 @@ class Orchestrator:
             "user_text": user_text,
             "history": history or [],
         }
-        return await self.graph.ainvoke(initial)
+        trace_id = self.tracer.new_trace_id() if self.tracer else ""
+        initial["trace_id"] = trace_id
+        token = trace_id_var.set(trace_id)
+        span = self.tracer.start(
+            trace_id, "turn",
+            {"session_key": session_key, "user_text": redact(user_text, 200),
+             "history_rounds": len(history or []) // 2},
+        ) if self.tracer else None
+        try:
+            final = await self.graph.ainvoke(initial)
+        except Exception as exc:
+            if span and self.tracer:
+                self.tracer.finish(span, {"error": redact(str(exc))}, status="error")
+                if self.tracer.exporter:
+                    asyncio.create_task(self.tracer.flush(trace_id))
+            raise
+        finally:
+            trace_id_var.reset(token)
+
+        if span and self.tracer:
+            usage = final.get("usage") or {}
+            messages = final.get("_messages") or []
+            self.tracer.finish(span, {
+                "prompt_chars": sum(len(str(m.get("content", ""))) for m in messages),
+                "prompt_preview": redact(user_text, 200),
+                "model": str(usage.get("model", "")),
+                "mode": str(usage.get("mode", "")),
+                "tokens": int(usage.get("total_tokens") or 0),
+                "reply_chars": len(final.get("reply", "")),
+                "segments": len(final.get("segments", [])),
+            }, status="error" if final.get("error") else "ok")
+            if self.tracer.exporter:
+                asyncio.create_task(self.tracer.flush(trace_id))
+        return final
