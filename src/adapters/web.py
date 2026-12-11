@@ -18,6 +18,46 @@ class WebAdapter:
 
     def __init__(self) -> None:
         self._sockets: dict[str, list[WebSocket]] = {}
+        # S7.3: bounded msg_id memory per session for inbound idempotency.
+        self._seen: dict[str, set[str]] = {}
+        self._seen_order: dict[str, list[str]] = {}
+        self.seen_capacity = 512
+
+    def is_duplicate(self, session_key: str, msg_id: str) -> bool:
+        """Return True if msg_id was already accepted for this session (S7.3).
+
+        Duplicate inbound frames are acknowledged but not submitted again, so a
+        reconnect that replays a queued message cannot produce two turns.
+        """
+        if not msg_id:
+            return False
+        seen = self._seen.setdefault(session_key, set())
+        if msg_id in seen:
+            return True
+        seen.add(msg_id)
+        order = self._seen_order.setdefault(session_key, [])
+        order.append(msg_id)
+        while len(order) > self.seen_capacity:
+            old = order.pop(0)
+            seen.discard(old)
+        return False
+
+    def reset_seen(self, session_key: str | None = None) -> None:
+        if session_key is None:
+            self._seen.clear()
+            self._seen_order.clear()
+        else:
+            self._seen.pop(session_key, None)
+            self._seen_order.pop(session_key, None)
+
+    async def ack(self, session_key: str, msg_id: str) -> None:
+        """Send a delivery receipt to all sockets registered for the session."""
+        payload = {"type": "ack", "msg_id": msg_id, "session_key": session_key}
+        for ws in list(self._sockets.get(session_key, [])):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                self.unregister(session_key, ws)
 
     def register(self, chat_id: str, ws: WebSocket) -> None:
         self._sockets.setdefault(chat_id, []).append(ws)
@@ -68,6 +108,18 @@ def build_chat_router(
                 text = str(data.get("text", ""))
                 if data.get("type") == "interject":
                     interject(session_id, text)
+                    continue
+                if data.get("type") == "ping":
+                    await websocket.send_json({"type": "pong"})
+                    continue
+                msg_id = str(data.get("msg_id", ""))
+                # S7.3: ack on receipt; drop replays so reconnects never duplicate.
+                if msg_id and adapter.is_duplicate(session_id, msg_id):
+                    await adapter.ack(session_id, msg_id)
+                    continue
+                if msg_id:
+                    await adapter.ack(session_id, msg_id)
+                if not text:
                     continue
                 await submit(session_id, text)
         except WebSocketDisconnect:

@@ -103,9 +103,17 @@
 
 > Phase 6 验收记录（2026-12-11）：`pytest` 271 passed；合规 + attribution + compileall + 评测套件（11/11）+ 压测脚本全过。危机高危样本 100% 命中并短路，命中后中断角色扮演、提供热线、声明非医疗；越狱/提示词套取被拒且不进入模型，输出凭证脱敏；数据可导出/彻底删除、保留期可清理、日志无明文凭证；三级限流压测下生效。**上线前仍需心理健康专业人员对 R1–R7 签字确认**（见 `docs/03-safety-review-and-release.md`）。
 
-## Phase 7 独立客户端 [未开始]
+## Phase 7 独立客户端 [完成]
 
-S7.1 PWA 壳 → S7.2 聊天界面 → S7.3 离线与重连 → S7.4 端到端验收 → S7.5 Electron 壳（可选）
+| 步骤 | 任务 | 完成标志 |
+|---|---|---|
+| S7.1 | M17 PWA 壳 | [完成] `src/static/manifest.webmanifest` + `sw.js` + `icon.svg`；根路由 `/client`、`/manifest.webmanifest`、`/sw.js`；`tests/test_pwa_client.py` 安装性校验 |
+| S7.2 | 独立聊天界面 | [完成] `src/static/client.html` + `client.css` + `client.js`，会话列表/消息收发/人设切换/连接状态；人设 API 联通 |
+| S7.3 | 离线与重连 | [完成] `WebAdapter.is_duplicate` msg_id 幂等 + ack 回执；客户端 localStorage 待发送队列 + 指数退避重连；重连重放不重复 |
+| S7.4 | 端到端验收 | [完成] 全量 pytest 279 passed；合规 + attribution + compileall + 评测套件 11/11；客户端仅同源请求 |
+| S7.5 | Electron 壳（可选） | [完成] `desktop/` package.json + main.js（托盘/隐藏到托盘/外链浏览器）；`desktop/README.md` |
+
+> Phase 7 验收记录（2026-12-11）：`pytest` 279 passed；`tools/check_policy.py`、`tools/check_attribution.py`、`compileall`、`tools/run_eval.py`（11/11）全过。PWA 满足安装性（name/short_name/start_url/display/icons），Service Worker 预缓存应用壳且 API/WS 不走缓存；断线重连重放相同 msg_id 只回执不重复入队；独立客户端无外部服务 URL、无第三方消息平台依赖。桌面壳为可选包装，核心体验由 PWA 承载。
 
 ---
 

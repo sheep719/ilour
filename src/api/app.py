@@ -270,6 +270,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async def index() -> FileResponse:
             return FileResponse(str(static_dir / "index.html"))
 
+        # --- S7.1: standalone PWA client -----------------------------------
+        # Manifest / service worker must live at the root scope so the SW can
+        # control the whole origin. Content types follow the PWA spec.
+        @app.get("/client", include_in_schema=False)
+        @app.get("/client/", include_in_schema=False)
+        async def client_page() -> FileResponse:
+            return FileResponse(str(static_dir / "client.html"))
+
+        @app.get("/manifest.webmanifest", include_in_schema=False)
+        async def manifest() -> FileResponse:
+            return FileResponse(
+                str(static_dir / "manifest.webmanifest"),
+                media_type="application/manifest+json",
+            )
+
+        @app.get("/sw.js", include_in_schema=False)
+        async def service_worker() -> FileResponse:
+            return FileResponse(
+                str(static_dir / "sw.js"),
+                media_type="application/javascript",
+                headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+            )
+
+        @app.get("/icon.svg", include_in_schema=False)
+        async def icon() -> FileResponse:
+            return FileResponse(str(static_dir / "icon.svg"), media_type="image/svg+xml")
+
     return app
 
 

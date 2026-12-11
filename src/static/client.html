@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#6d5efc">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/client.css">
+<title>ilour · 独立客户端</title>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <h1>ilour</h1>
+    <div class="sub" style="font-size:12px;color:var(--muted);padding:0 18px 10px">情感陪伴 · 独立客户端</div>
+    <section>
+      <div class="lbl">角色</div>
+      <select id="persona" class="persona-select"><option value="">（默认角色）</option></select>
+    </section>
+    <section>
+      <div class="lbl">会话</div>
+      <button id="newSession" class="btn small" style="width:100%">+ 新会话</button>
+    </section>
+    <ul class="sessions" id="sessions"></ul>
+    <div class="conn" id="conn"><span class="dot"></span><span id="connText">连接中…</span></div>
+  </aside>
+
+  <main class="chat">
+    <header>
+      <span class="title" id="chatTitle">新会话</span>
+      <span class="tag" id="chatKey"></span>
+      <span class="spacer"></span>
+      <button id="installBtn" class="btn small" hidden>安装到桌面</button>
+    </header>
+    <div class="disclaimer">人工智能情感陪伴研究原型，非医疗或心理治疗服务，不提供诊断或用药建议。紧急情况请联系当地紧急电话或 24 小时心理援助热线 12356。</div>
+    <div class="msgs" id="msgs"></div>
+    <div class="queue-hint" id="queueHint"></div>
+    <div class="composer">
+      <textarea id="input" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）" autocomplete="off"></textarea>
+      <button id="send" class="btn primary send">发送</button>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/static/client.js"></script>
+</body>
+</html>

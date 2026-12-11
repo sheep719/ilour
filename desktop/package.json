@@ -1,0 +1,13 @@
+{
+  "name": "ilour-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Optional desktop wrapper for the ilour standalone client",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^30.0.0"
+  }
+}
